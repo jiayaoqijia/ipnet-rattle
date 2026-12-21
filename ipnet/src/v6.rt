@@ -1,0 +1,247 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! IPv6 networks.
+
+use crate::error::PrefixLenError;
+use crate::mask::ipv6_mask_to_prefix;
+use crate::net::Contains;
+use crate::range_v6::Ipv6AddrRange;
+use crate::subnets_v6::Ipv6Subnets;
+use std::marker::Model;
+use std::net::Ipv6Addr;
+
+/// An IPv6 address with a prefix length, such as `2001:db8::/32`. The bits after the prefix may be set.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Ipv6Net {
+    addr: Ipv6Addr,
+    prefix_len: u8,
+
+    ghost valid: { prefix_len ≤ 128 },
+}
+
+impl Model for Ipv6Net {
+    ghost Value = { specs.Net };
+    ghost Ipv6Net = { λ addr prefix_len. record { addr = addr; prefix_len = prefix_len } };
+}
+
+/// The last address of the block of 2^(128 - `prefix_len`) that begins at 0.
+#[inline]
+pub(crate) const fn hostmask_of(prefix_len: u8) -> u128
+    requires { prefix_len ≤ 128 }
+    ensures { result ≡ 2 ^ (128 - prefix_len) - 1 }
+{
+    u128::MAX.unbounded_shr(prefix_len as u32)
+}
+
+/// Where the block of that size begins that `addr` is in.
+#[inline]
+pub(crate) const fn first_of(addr: u128, prefix_len: u8) -> u128
+    requires { prefix_len ≤ 128 }
+    ensures { result ≡ addr / 2 ^ (128 - prefix_len) * 2 ^ (128 - prefix_len) }
+{
+    addr - (addr & hostmask_of(prefix_len))
+}
+
+impl Ipv6Net {
+    /// A network, unless the prefix length is more than 128.
+    #[inline]
+    pub const fn new(ip: Ipv6Addr, prefix_len: u8) -> Result<Ipv6Net, PrefixLenError>
+        ensures { specs.checked 128 ip prefix_len result }
+    {
+        if prefix_len > 128 {
+            return Err(PrefixLenError);
+        }
+        Ok(Ipv6Net { addr: ip, prefix_len })
+    }
+
+    #[inline]
+    pub(crate) const fn with_len(addr: Ipv6Addr, prefix_len: u8) -> Ipv6Net
+        requires { prefix_len ≤ 128 }
+        ensures { result ≡ record { addr = addr; prefix_len = prefix_len } }
+    {
+        Ipv6Net { addr, prefix_len }
+    }
+
+    /// The same as `new`, but it panics if the prefix length is more than 128.
+    #[inline]
+    pub const fn new_assert(ip: Ipv6Addr, prefix_len: u8) -> Ipv6Net
+        ensures { result ≡ record { addr = ip; prefix_len = prefix_len } }
+        panics_only_if { 128 < prefix_len }
+    {
+        assert!(prefix_len <= 128, "prefix_len must be less than or equal to 128 for Ipv6Net");
+        Ipv6Net { addr: ip, prefix_len }
+    }
+
+    /// A network with the prefix length of a mask such as `ffff:ffff::`.
+    pub fn with_netmask(ip: Ipv6Addr, netmask: Ipv6Addr) -> Result<Ipv6Net, PrefixLenError>
+        ensures {
+            elim result [
+              | Ok net ↦ (net.addr ≡ ip) × specs.IsMaskOf 128 netmask net.prefix_len
+              | Err _ ↦ (n : ℕ) → specs.IsMaskOf 128 netmask n → ⊥
+            ]
+        }
+    {
+        match ipv6_mask_to_prefix(netmask) {
+            Ok(prefix_len) => Ok(Ipv6Net { addr: ip, prefix_len }),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The network with the first of its addresses, so with no bit set after the prefix.
+    pub fn trunc(&self) -> Ipv6Net
+        ensures { result ≡ specs.trunc 128 self.now }
+    {
+        Ipv6Net { addr: self.network(), prefix_len: self.prefix_len }
+    }
+
+    /// The address, as it was given.
+    #[inline]
+    pub const fn addr(&self) -> Ipv6Addr
+        ensures { result ≡ self.now.addr }
+    {
+        self.addr
+    }
+
+    #[inline]
+    pub const fn prefix_len(&self) -> u8
+        ensures { (result ≡ self.now.prefix_len) × result ≤ 128 }
+    {
+        self.prefix_len
+    }
+
+    /// The longest prefix length that there is, which is 128.
+    #[inline]
+    pub const fn max_prefix_len(&self) -> u8
+        ensures { result ≡ 128 }
+    {
+        128
+    }
+
+    /// Ones for the prefix, and then zeros.
+    pub fn netmask(&self) -> Ipv6Addr
+        ensures { result ≡ specs.netmask 128 self.now }
+    {
+        Ipv6Addr::from_bits(u128::MAX - hostmask_of(self.prefix_len))
+    }
+
+    /// Zeros for the prefix, and then ones.
+    pub fn hostmask(&self) -> Ipv6Addr
+        ensures { result ≡ specs.hostmask 128 self.now }
+    {
+        Ipv6Addr::from_bits(hostmask_of(self.prefix_len))
+    }
+
+    /// The first address.
+    pub fn network(&self) -> Ipv6Addr
+        ensures { result ≡ specs.network 128 self.now }
+    {
+        Ipv6Addr::from_bits(first_of(self.addr.to_bits(), self.prefix_len))
+    }
+
+    /// The last address.
+    pub fn broadcast(&self) -> Ipv6Addr
+        ensures { result ≡ specs.broadcast 128 self.now }
+    {
+        Ipv6Addr::from_bits(first_of(self.addr.to_bits(), self.prefix_len) + hostmask_of(self.prefix_len))
+    }
+
+    /// The network that is twice as large and has this one in it, or `None` for the prefix length 0.
+    pub fn supernet(&self) -> Option<Ipv6Net>
+        ensures { result ≡ specs.supernet 128 self.now }
+    {
+        if self.prefix_len == 0 {
+            return None;
+        }
+        let prefix_len = self.prefix_len - 1;
+        Some(Ipv6Net { addr: Ipv6Addr::from_bits(first_of(self.addr.to_bits(), prefix_len)), prefix_len })
+    }
+
+    /// Whether both networks have the same length and the same supernet.
+    pub fn is_sibling(&self, other: &Ipv6Net) -> bool
+        ensures { result ≡ true ↔ specs.AreSiblings 128 self.now other.now }
+    {
+        if self.prefix_len == 0 || self.prefix_len != other.prefix_len {
+            return false;
+        }
+        let prefix_len = self.prefix_len - 1;
+        first_of(self.addr.to_bits(), prefix_len) == first_of(other.addr.to_bits(), prefix_len)
+    }
+
+    /// The addresses for hosts, which are all of them.
+    pub fn hosts(&self) -> Ipv6AddrRange
+        ensures { specs.addresses result ≡ specs.hosts_v6 self.now }
+    {
+        let start = first_of(self.addr.to_bits(), self.prefix_len);
+        let end = start + hostmask_of(self.prefix_len);
+        Ipv6AddrRange::new(Ipv6Addr::from_bits(start), Ipv6Addr::from_bits(end))
+    }
+
+    /// The networks of the length `new_prefix_len` in this one. That is an error if it is less than the length of
+    /// this one, or more than 128.
+    pub fn subnets(&self, new_prefix_len: u8) -> Result<Ipv6Subnets, PrefixLenError>
+        ensures {
+            elim result [
+              | Ok made ↦ (self.now.prefix_len ≤ new_prefix_len) × (new_prefix_len ≤ 128)
+                  × (specs.cover 128 made ≡ specs.subnets 128 self.now new_prefix_len)
+              | Err _ ↦ (new_prefix_len < self.now.prefix_len) ⊎ (128 < new_prefix_len)
+            ]
+        }
+    {
+        if self.prefix_len > new_prefix_len || new_prefix_len > 128 {
+            return Err(PrefixLenError);
+        }
+        Ok(Ipv6Subnets::new(self.network(), self.broadcast(), new_prefix_len))
+    }
+
+    /// Whether a network or an address is in this network.
+    #[inline]
+    pub fn contains<T>(&self, other: T) -> bool
+    where
+        Self: Contains<T>,
+        ensures { Ipv6Net-Contains.contains_gives self.now other result }
+    {
+        Contains::contains(self, other)
+    }
+}
+
+impl<'a> Contains<&'a Ipv6Addr> for Ipv6Net {
+    ghost contains_gives = { λ net ip result. result ≡ true ↔ specs.Has 128 net ip.now };
+
+    #[inline]
+    fn contains(&self, other: &'a Ipv6Addr) -> bool {
+        let ip = other.to_bits();
+        let start = first_of(self.addr.to_bits(), self.prefix_len);
+        start <= ip && ip <= start + hostmask_of(self.prefix_len)
+    }
+}
+
+impl<'a> Contains<&'a Ipv6Net> for Ipv6Net {
+    ghost contains_gives = { λ net other result. result ≡ true ↔ specs.Includes 128 net other.now };
+
+    #[inline]
+    fn contains(&self, other: &'a Ipv6Net) -> bool {
+        let start = first_of(self.addr.to_bits(), self.prefix_len);
+        let other_start = first_of(other.addr.to_bits(), other.prefix_len);
+        start <= other_start
+            && other_start + hostmask_of(other.prefix_len) <= start + hostmask_of(self.prefix_len)
+    }
+}
+
+/// Everything, which is `::/0`.
+impl Default for Ipv6Net {
+    ghost is_default = { λ net. net ≡ record { addr = 0; prefix_len = 0 } };
+
+    fn default() -> Ipv6Net {
+        Ipv6Net { addr: Ipv6Addr::from_bits(0), prefix_len: 0 }
+    }
+}
+
+/// The network with just this address.
+impl From<Ipv6Addr> for Ipv6Net {
+    ghost from_gives = { λ addr result. result ≡ record { addr = addr; prefix_len = 128 } };
+
+    fn from(addr: Ipv6Addr) -> Ipv6Net {
+        Ipv6Net { addr, prefix_len: 128 }
+    }
+}

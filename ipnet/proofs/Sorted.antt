@@ -1,0 +1,82 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Sorting pairs of a first and a last address changes only their order, and then their first addresses rise.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Traits.Cmp use IsAtMost, IsSorted, Ordering
+from Rattle.ipnet.crate.proofs.Joining use InSpans, Ordered, spans_of
+from Rattle.ipnet.specs.Nets use Net
+from std.List use List, Permᴰ, [], ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Path use refl, subst, sym, ◌≡◌
+
+in_moved : (ip : ℕ) {xs ys : List (ℕ × ℕ)} → Permᴰ xs ys → InSpans xs ip → InSpans ys ip
+in_moved ip Permᴰ.nil it = it
+in_moved ip (Permᴰ.cons same moves) (inl here) =
+    inl (subst (λ span. span.0 ≤ ip × ip ≤ span.1) same here)
+in_moved ip (Permᴰ.cons same moves) (inr there) = inr (in_moved ip moves there)
+in_moved ip (Permᴰ.swap one other) (inl here) =
+    inr (inl (subst (λ span. span.0 ≤ ip × ip ≤ span.1) one here))
+in_moved ip (Permᴰ.swap one other) (inr (inl here)) =
+    inl (subst (λ span. span.0 ≤ ip × ip ≤ span.1) other here)
+in_moved ip (Permᴰ.swap one other) (inr (inr there)) = inr (inr there)
+in_moved ip (Permᴰ.trans first second) it = in_moved ip second (in_moved ip first it)
+
+in_moved_back : (ip : ℕ) {xs ys : List (ℕ × ℕ)} → Permᴰ xs ys → InSpans ys ip → InSpans xs ip
+in_moved_back ip Permᴰ.nil it = it
+in_moved_back ip (Permᴰ.cons same moves) (inl here) =
+    inl (subst (λ span. span.0 ≤ ip × ip ≤ span.1) (sym same) here)
+in_moved_back ip (Permᴰ.cons same moves) (inr there) = inr (in_moved_back ip moves there)
+in_moved_back ip (Permᴰ.swap one other) (inl here) =
+    inr (inl (subst (λ span. span.0 ≤ ip × ip ≤ span.1) (sym other) here))
+in_moved_back ip (Permᴰ.swap one other) (inr (inl here)) =
+    inl (subst (λ span. span.0 ≤ ip × ip ≤ span.1) (sym one) here)
+in_moved_back ip (Permᴰ.swap one other) (inr (inr there)) = inr (inr there)
+in_moved_back ip (Permᴰ.trans first second) it = in_moved_back ip first (in_moved_back ip second it)
+
+pub same_moved : {xs ys : List (ℕ × ℕ)} → Permᴰ xs ys → (ip : ℕ) → InSpans xs ip ↔ InSpans ys ip
+same_moved moves ip = (in_moved ip moves, in_moved_back ip moves)
+
+-- ---- No span ends before it begins
+
+abbrev pub AreWide : List (ℕ × ℕ) → Type 0
+AreWide [] = Unit {0}
+AreWide (span ∷ rest) = span.0 ≤ span.1 × AreWide rest
+
+wide_moved : {xs ys : List (ℕ × ℕ)} → Permᴰ xs ys → AreWide xs → AreWide ys
+wide_moved Permᴰ.nil it = it
+wide_moved (Permᴰ.cons same moves) (here, there) =
+    (subst (λ span. span.0 ≤ span.1) same here, wide_moved moves there)
+wide_moved (Permᴰ.swap one other) (first, (second, there)) =
+    (subst (λ span. span.0 ≤ span.1) other second, (subst (λ span. span.0 ≤ span.1) one first,
+      there))
+wide_moved (Permᴰ.trans first second) it = wide_moved second (wide_moved first it)
+
+spans_wide : (w : ℕ) (nets : List Net) → AreWide (spans_of w nets)
+spans_wide w [] = tt
+spans_wide w (net ∷ rest) = (omega, spans_wide w rest)
+
+-- ---- The order
+
+ordered : (cmp : ℕ × ℕ → ℕ × ℕ → Ordering)
+    → ((x y : ℕ × ℕ) → IsAtMost cmp x y → x.0 ≤ y.0)
+    → (from : ℕ) (spans : List (ℕ × ℕ)) → IsSorted cmp spans
+    → ((first : ℕ × ℕ) → HasAt spans 0 first → from ≤ first.0)
+    → AreWide spans
+    → Ordered from spans
+ordered cmp by_first from [] _ _ _ = tt
+ordered cmp by_first from (span ∷ rest) sorted least (wide, others) = (least span refl, wide,
+    ordered cmp by_first span.0 rest
+      (λ i j x y below at_i at_j. sorted (suc i) (suc j) x y (omega only below) at_i at_j)
+      (λ next at. by_first span next (sorted 0 1 span next omega refl at)) others)
+
+pub sorted_spans : (cmp : ℕ × ℕ → ℕ × ℕ → Ordering)
+    → ((x y : ℕ × ℕ) → IsAtMost cmp x y → x.0 ≤ y.0)
+    → (w : ℕ) (nets : List Net) (spans : List (ℕ × ℕ)) → Permᴰ (spans_of w nets) spans
+    → IsSorted cmp spans
+    → Ordered 0 spans
+sorted_spans cmp by_first w nets spans moves sorted =
+    ordered cmp by_first 0 spans sorted (λ _ _. omega) (wide_moved moves (spans_wide w nets))

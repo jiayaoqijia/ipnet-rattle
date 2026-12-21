@@ -1,0 +1,250 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! IPv4 networks.
+
+use crate::error::PrefixLenError;
+use crate::mask::ipv4_mask_to_prefix;
+use crate::net::Contains;
+use crate::range_v4::Ipv4AddrRange;
+use crate::subnets_v4::Ipv4Subnets;
+use std::marker::Model;
+use std::net::Ipv4Addr;
+
+/// An IPv4 address with a prefix length, such as `10.1.1.0/24`. The bits after the prefix may be set.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Ipv4Net {
+    addr: Ipv4Addr,
+    prefix_len: u8,
+
+    ghost valid: { prefix_len ≤ 32 },
+}
+
+impl Model for Ipv4Net {
+    ghost Value = { specs.Net };
+    ghost Ipv4Net = { λ addr prefix_len. record { addr = addr; prefix_len = prefix_len } };
+}
+
+/// The last address of the block of 2^(32 - `prefix_len`) that begins at 0.
+#[inline]
+pub(crate) const fn hostmask_of(prefix_len: u8) -> u32
+    requires { prefix_len ≤ 32 }
+    ensures { result ≡ 2 ^ (32 - prefix_len) - 1 }
+{
+    u32::MAX.unbounded_shr(prefix_len as u32)
+}
+
+/// Where the block of that size begins that `addr` is in.
+#[inline]
+pub(crate) const fn first_of(addr: u32, prefix_len: u8) -> u32
+    requires { prefix_len ≤ 32 }
+    ensures { result ≡ addr / 2 ^ (32 - prefix_len) * 2 ^ (32 - prefix_len) }
+{
+    addr - (addr & hostmask_of(prefix_len))
+}
+
+impl Ipv4Net {
+    /// A network, unless the prefix length is more than 32.
+    #[inline]
+    pub const fn new(ip: Ipv4Addr, prefix_len: u8) -> Result<Ipv4Net, PrefixLenError>
+        ensures { specs.checked 32 ip prefix_len result }
+    {
+        if prefix_len > 32 {
+            return Err(PrefixLenError);
+        }
+        Ok(Ipv4Net { addr: ip, prefix_len })
+    }
+
+    #[inline]
+    pub(crate) const fn with_len(addr: Ipv4Addr, prefix_len: u8) -> Ipv4Net
+        requires { prefix_len ≤ 32 }
+        ensures { result ≡ record { addr = addr; prefix_len = prefix_len } }
+    {
+        Ipv4Net { addr, prefix_len }
+    }
+
+    /// The same as `new`, but it panics if the prefix length is more than 32.
+    #[inline]
+    pub const fn new_assert(ip: Ipv4Addr, prefix_len: u8) -> Ipv4Net
+        ensures { result ≡ record { addr = ip; prefix_len = prefix_len } }
+        panics_only_if { 32 < prefix_len }
+    {
+        assert!(prefix_len <= 32, "prefix_len must be less than or equal to 32 for Ipv4Net");
+        Ipv4Net { addr: ip, prefix_len }
+    }
+
+    /// A network with the prefix length of a mask such as `255.255.255.0`.
+    pub fn with_netmask(ip: Ipv4Addr, netmask: Ipv4Addr) -> Result<Ipv4Net, PrefixLenError>
+        ensures {
+            elim result [
+              | Ok net ↦ (net.addr ≡ ip) × specs.IsMaskOf 32 netmask net.prefix_len
+              | Err _ ↦ (n : ℕ) → specs.IsMaskOf 32 netmask n → ⊥
+            ]
+        }
+    {
+        match ipv4_mask_to_prefix(netmask) {
+            Ok(prefix_len) => Ok(Ipv4Net { addr: ip, prefix_len }),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The network with the first of its addresses, so with no bit set after the prefix.
+    pub fn trunc(&self) -> Ipv4Net
+        ensures { result ≡ specs.trunc 32 self.now }
+    {
+        Ipv4Net { addr: self.network(), prefix_len: self.prefix_len }
+    }
+
+    /// The address, as it was given.
+    #[inline]
+    pub const fn addr(&self) -> Ipv4Addr
+        ensures { result ≡ self.now.addr }
+    {
+        self.addr
+    }
+
+    #[inline]
+    pub const fn prefix_len(&self) -> u8
+        ensures { (result ≡ self.now.prefix_len) × result ≤ 32 }
+    {
+        self.prefix_len
+    }
+
+    /// The longest prefix length that there is, which is 32.
+    #[inline]
+    pub const fn max_prefix_len(&self) -> u8
+        ensures { result ≡ 32 }
+    {
+        32
+    }
+
+    /// Ones for the prefix, and then zeros.
+    pub fn netmask(&self) -> Ipv4Addr
+        ensures { result ≡ specs.netmask 32 self.now }
+    {
+        Ipv4Addr::from_bits(u32::MAX - hostmask_of(self.prefix_len))
+    }
+
+    /// Zeros for the prefix, and then ones.
+    pub fn hostmask(&self) -> Ipv4Addr
+        ensures { result ≡ specs.hostmask 32 self.now }
+    {
+        Ipv4Addr::from_bits(hostmask_of(self.prefix_len))
+    }
+
+    /// The first address.
+    pub fn network(&self) -> Ipv4Addr
+        ensures { result ≡ specs.network 32 self.now }
+    {
+        Ipv4Addr::from_bits(first_of(self.addr.to_bits(), self.prefix_len))
+    }
+
+    /// The last address.
+    pub fn broadcast(&self) -> Ipv4Addr
+        ensures { result ≡ specs.broadcast 32 self.now }
+    {
+        Ipv4Addr::from_bits(first_of(self.addr.to_bits(), self.prefix_len) + hostmask_of(self.prefix_len))
+    }
+
+    /// The network that is twice as large and has this one in it, or `None` for the prefix length 0.
+    pub fn supernet(&self) -> Option<Ipv4Net>
+        ensures { result ≡ specs.supernet 32 self.now }
+    {
+        if self.prefix_len == 0 {
+            return None;
+        }
+        let prefix_len = self.prefix_len - 1;
+        Some(Ipv4Net { addr: Ipv4Addr::from_bits(first_of(self.addr.to_bits(), prefix_len)), prefix_len })
+    }
+
+    /// Whether both networks have the same length and the same supernet.
+    pub fn is_sibling(&self, other: &Ipv4Net) -> bool
+        ensures { result ≡ true ↔ specs.AreSiblings 32 self.now other.now }
+    {
+        if self.prefix_len == 0 || self.prefix_len != other.prefix_len {
+            return false;
+        }
+        let prefix_len = self.prefix_len - 1;
+        first_of(self.addr.to_bits(), prefix_len) == first_of(other.addr.to_bits(), prefix_len)
+    }
+
+    /// The addresses for hosts. Without the first and the last one if the prefix length is less than 31.
+    pub fn hosts(&self) -> Ipv4AddrRange
+        ensures { specs.addresses result ≡ specs.hosts_v4 self.now }
+    {
+        let start = first_of(self.addr.to_bits(), self.prefix_len);
+        let end = start + hostmask_of(self.prefix_len);
+        if self.prefix_len < 31 {
+            return Ipv4AddrRange::new(Ipv4Addr::from_bits(start + 1), Ipv4Addr::from_bits(end - 1));
+        }
+        Ipv4AddrRange::new(Ipv4Addr::from_bits(start), Ipv4Addr::from_bits(end))
+    }
+
+    /// The networks of the length `new_prefix_len` in this one. That is an error if it is less than the length of
+    /// this one, or more than 32.
+    pub fn subnets(&self, new_prefix_len: u8) -> Result<Ipv4Subnets, PrefixLenError>
+        ensures {
+            elim result [
+              | Ok made ↦ (self.now.prefix_len ≤ new_prefix_len) × (new_prefix_len ≤ 32)
+                  × (specs.cover 32 made ≡ specs.subnets 32 self.now new_prefix_len)
+              | Err _ ↦ (new_prefix_len < self.now.prefix_len) ⊎ (32 < new_prefix_len)
+            ]
+        }
+    {
+        if self.prefix_len > new_prefix_len || new_prefix_len > 32 {
+            return Err(PrefixLenError);
+        }
+        Ok(Ipv4Subnets::new(self.network(), self.broadcast(), new_prefix_len))
+    }
+
+    /// Whether a network or an address is in this network.
+    #[inline]
+    pub fn contains<T>(&self, other: T) -> bool
+    where
+        Self: Contains<T>,
+        ensures { Ipv4Net-Contains.contains_gives self.now other result }
+    {
+        Contains::contains(self, other)
+    }
+}
+
+impl<'a> Contains<&'a Ipv4Addr> for Ipv4Net {
+    ghost contains_gives = { λ net ip result. result ≡ true ↔ specs.Has 32 net ip.now };
+
+    #[inline]
+    fn contains(&self, other: &'a Ipv4Addr) -> bool {
+        let ip = other.to_bits();
+        let start = first_of(self.addr.to_bits(), self.prefix_len);
+        start <= ip && ip <= start + hostmask_of(self.prefix_len)
+    }
+}
+
+impl<'a> Contains<&'a Ipv4Net> for Ipv4Net {
+    ghost contains_gives = { λ net other result. result ≡ true ↔ specs.Includes 32 net other.now };
+
+    #[inline]
+    fn contains(&self, other: &'a Ipv4Net) -> bool {
+        let start = first_of(self.addr.to_bits(), self.prefix_len);
+        let other_start = first_of(other.addr.to_bits(), other.prefix_len);
+        start <= other_start
+            && other_start + hostmask_of(other.prefix_len) <= start + hostmask_of(self.prefix_len)
+    }
+}
+
+/// Everything, which is `0.0.0.0/0`.
+impl Default for Ipv4Net {
+    ghost is_default = { λ net. net ≡ record { addr = 0; prefix_len = 0 } };
+
+    fn default() -> Ipv4Net {
+        Ipv4Net { addr: Ipv4Addr::from_bits(0), prefix_len: 0 }
+    }
+}
+
+/// The network with just this address.
+impl From<Ipv4Addr> for Ipv4Net {
+    ghost from_gives = { λ addr result. result ≡ record { addr = addr; prefix_len = 32 } };
+
+    fn from(addr: Ipv4Addr) -> Ipv4Net {
+        Ipv4Net { addr, prefix_len: 32 }
+    }
+}

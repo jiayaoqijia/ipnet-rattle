@@ -1,0 +1,329 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the methods of an address range take from its list.
+
+from RattleGenerated.Prelude use ThisTarget, usize_bits
+mod Rows ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Skipping use
+    Counts, Passes, Skips, counts_passed, has_no_last, is_last, passes_one_more, skips_in, skips_out
+from Rattle.core.specs.Traits.Iterator use
+    IsSum, Lifted, Plain, Runs, SkipsThenYields, Steps, YieldsFirst, YieldsLast, begins, turns
+from Rattle.core.specs.Traits.Iterator.Results use IsLast, Replaces, Tallies
+from Rattle.ipnet.specs.Lists use Span, addresses, row
+from Rattle.ipnet.specs.Steps use TakesFirst, TakesLast, final, mapped
+from native.Nat use mod-add-mod, mod-eq_of_lt, mod-lt, zero-mod
+from std.List use List, [], map, map-append, ◌++◌, ◌∷◌
+from std.Logic use Lift, inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, transport, ◌∙◌, ◌≡◌
+
+abbrev pub span : (start end : ℕ) → Span
+span start end = record { start = start; end = end }
+
+pub row_last : (start count : ℕ) → row start (suc count) ≡ row start count ++ [ start + count ]
+row_last start zero = ap (λ n. [ n ]) omega
+row_last start (suc count) =
+    ap (λ rest. start ∷ rest)
+      (row_last (start + 1) count
+        ∙ ap (λ n. row (start + 1) count ++ [ n ]) {x = start + 1 + count} {y = start + suc count}
+            omega)
+
+pub no_addresses : (start end : ℕ) → end < start → addresses (span start end) ≡ []
+no_addresses start end past = ap (λ n. row start n) {y = 0} (omega only past)
+
+pub first_address : (start end : ℕ)
+    → start ≤ end
+    → addresses (span start end) ≡ start ∷ addresses (span (start + 1) end)
+first_address start end room =
+    ap (λ n. row start n) {y = suc (end - start)} (omega only room)
+    ∙ ap (λ n. start ∷ row (start + 1) n) {x = end - start} {y = end + 1 - (start + 1)} omega
+
+pub last_address : (start end less : ℕ)
+    → start ≤ end
+    → less + 1 ≡ end
+    → addresses (span start end) ≡ addresses (span start less) ++ [ end ]
+last_address start end less room next =
+    ap (λ n. row start n) {y = suc (end - start)} (omega only room)
+    ∙ row_last start (end - start)
+    ∙ ap (λ n. row start n ++ [ start + (end - start) ]) {y = less + 1 - start} (omega only next)
+    ∙ ap (λ n. row start (less + 1 - start) ++ [ n ]) {y = end} (omega only room)
+
+pub only_address : (one : ℕ) → addresses (span one one) ≡ [ one ]
+only_address one =
+    first_address one one omega ∙ ap (λ rest. one ∷ rest) (no_addresses (one + 1) one omega)
+
+pub final_row : (start count : ℕ) → final (row start (suc count)) ≡ some (start + count)
+final_row start zero = ap (λ n. some n) omega
+final_row start (suc count) =
+    final_row (start + 1) count ∙ ap (λ n. some n) {y = start + suc count} omega
+
+pub final_address : (start end : ℕ) → start ≤ end → final (addresses (span start end)) ≡ some end
+final_address start end room =
+    ap (λ n. final (row start n)) {x = end + 1 - start} {y = suc (end - start)} (omega only room)
+    ∙ final_row start (end - start)
+    ∙ ap (λ n. some n) {x = start + (end - start)} {y = end} (omega only room)
+
+-- ---- From the front
+
+abbrev front {ℓ} : Steps {ℓ} Span ℕ
+front = Lifted (TakesFirst addresses)
+
+abbrev back {ℓ} : Steps {ℓ} Span ℕ
+back = Lifted (TakesLast addresses)
+
+passes_front {ℓ} : (start end count at : ℕ)
+    → start + count ≡ at
+    → at ≤ end + 1
+    → Passes {ℓ} front (span start end) count (span at end)
+passes_front start end zero at sum room = record { lower = ap (λ n. span n end) (omega only sum) }
+passes_front start end (suc count) at sum room = (start, span (start + 1) end,
+    record { lower = first_address start end (omega only (sum, room)) },
+    passes_front (start + 1) end count at (omega only sum) room)
+
+pub nth_some {ℓ} : (start end count at : ℕ) (after : Span)
+    → start + count ≡ at
+    → at ≤ end
+    → addresses after ≡ addresses (span (at + 1) end)
+    → SkipsThenYields {ℓ} front (span start end) count (some at) after
+nth_some start end count at after sum room is =
+    skips_in front (span start end) count (some at) after (count, span at end,
+      passes_front start end count at sum (omega only room),
+      record { lower = first_address at end room ∙ ap (λ rest. at ∷ rest) (sym is) }, refl)
+
+pub nth_none {ℓ} : (start end count : ℕ) (after : Span)
+    → end < start + count
+    → addresses after ≡ []
+    → SkipsThenYields {ℓ} front (span start end) count none after
+nth_none start end count after past is =
+    let cases : (end < start) ⊎ (start ≤ end) = omega in
+    elim cases [
+      | inl empty ↦ skips_in front (span start end) count none after (0, span start end,
+          record { lower = refl }, record { lower = (no_addresses start end empty, is) }, omega)
+      | inr room ↦ skips_in front (span start end) count none after (end + 1 - start,
+          span (end + 1) end,
+          passes_front start end (end + 1 - start) (end + 1) (omega only room) omega,
+          record { lower = (no_addresses (end + 1) end omega, is) }, omega only past)
+    ]
+
+pub lasts {ℓ} : (start end : ℕ) → start ≤ end → IsLast {ℓ} front (span start end) (some end)
+lasts start end room =
+    let none_left = no_addresses (end + 1) end omega in
+    is_last front (span start end) (end - start) (span end end) end (span (end + 1) end)
+      (span (end + 1) end) (passes_front start end (end - start) end (omega only room) omega)
+      (record { lower = first_address end end omega }) (record { lower = (none_left, none_left) })
+
+pub lasts_none {ℓ} : (start end : ℕ) → end < start → IsLast {ℓ} front (span start end) none
+lasts_none start end past =
+    let none_left = no_addresses start end past in
+    has_no_last front (span start end) (span start end) (record { lower = (none_left, none_left) })
+
+-- What `last` gives is the last of the list.
+pub lasts_by {ℓ} : (start end : ℕ) (it : Option ℕ)
+    → it ≡ final (addresses (span start end))
+    → IsLast {ℓ} front (span start end) it
+lasts_by start end it is =
+    let cases : (end < start) ⊎ (start ≤ end) = omega in
+    elim cases [
+      | inl empty ↦
+          subst (IsLast {ℓ} front (span start end))
+            (sym (is ∙ ap final (no_addresses start end empty))) (lasts_none start end empty)
+      | inr room ↦
+          subst (IsLast {ℓ} front (span start end)) (sym (is ∙ final_address start end room))
+            (lasts start end room)
+    ]
+
+pub counts {ℓ} :
+    (start end count : ℕ) → count ≡ end + 1 - start → Counts {ℓ} front (span start end) count
+counts start end count is =
+    let cases : (end < start) ⊎ (start ≤ end) = omega in
+    elim cases [
+      | inl empty ↦
+          let none_left = no_addresses start end empty in
+          let zero_count : 0 ≡ count = omega only (is, empty) in
+          subst (λ n. Counts front (span start end) n) zero_count
+            (counts_passed front (span start end) 0 (span start end) (span start end)
+              (record { lower = refl }) (record { lower = (none_left, none_left) }))
+      | inr room ↦
+          let none_left = no_addresses (end + 1) end omega in
+          counts_passed front (span start end) count (span (end + 1) end) (span (end + 1) end)
+            (passes_front start end count (end + 1) (omega only (is, room)) omega)
+            (record { lower = (none_left, none_left) })
+    ]
+
+-- ---- From the back
+
+passes_back {ℓ} : (start end count at : ℕ)
+    → at + count ≡ end
+    → start ≤ at
+    → Passes {ℓ} back (span start end) count (span start at)
+passes_back start end zero at sum room = record { lower = ap (λ n. span start n) (omega only sum) }
+passes_back start end (suc count) at sum room = (end, span start (at + count),
+    record {
+      lower = last_address start end (at + count) (omega only (sum, room)) (omega only sum);
+    },
+    passes_back start (at + count) count at refl room)
+
+pub nth_back_some {ℓ} : (start end count at : ℕ) (after : Span)
+    → at + count ≡ end
+    → start ≤ at
+    → addresses (span start at) ≡ addresses after ++ [ at ]
+    → SkipsThenYields {ℓ} back (span start end) count (some at) after
+nth_back_some start end count at after sum room is =
+    skips_in back (span start end) count (some at) after
+      (count, span start at, passes_back start end count at sum room, record { lower = is }, refl)
+
+pub nth_back_none {ℓ} : (start end count : ℕ) (after : Span)
+    → end < start + count
+    → addresses after ≡ []
+    → SkipsThenYields {ℓ} back (span start end) count none after
+nth_back_none start end count after past is =
+    let cases : (end < start) ⊎ (start ≤ end) = omega in
+    elim cases [
+      | inl empty ↦ skips_in back (span start end) count none after (0, span start end,
+          record { lower = refl }, record { lower = (no_addresses start end empty, is) }, omega)
+      | inr room ↦
+          let none_left = no_addresses 1 0 omega in
+          skips_in back (span start end) count none after (suc (end - start), span 1 0,
+            passes_one_more back (span start end) (end - start) (span start start) (span 1 0) start
+              (passes_back start end (end - start) start (omega only room) omega)
+              (record {
+                lower = only_address start ∙ ap (λ rest. rest ++ [ start ]) (sym none_left);
+              }),
+            record { lower = (none_left, is) }, omega only (past, room))
+    ]
+
+-- ---- A count that wraps around
+
+wrapped {ℓ} : (modulus : ℕ)
+    → 0 < modulus
+    → 2 ^ usize_bits ≡ modulus
+    → (source rest : Span) (so_far count total : ℕ) (after : Span)
+    → Runs {ℓ} front (Plain Tallies) source tt 0 rest tt (so_far % modulus)
+    → Passes {ℓ} front rest count after
+    → so_far + count ≡ total
+    → Runs {ℓ} front (Plain Tallies) source tt 0 after tt (total % modulus)
+wrapped modulus more is source _ so_far zero total _ runs same sum =
+    let all : so_far % modulus ≡ total % modulus =
+      ap (λ n. n % modulus) {x = so_far} (omega only sum) in
+    transport (λ i. Runs front (Plain Tallies) source tt 0 (same.lower i) tt (all i)) runs
+wrapped modulus more is source rest so_far (suc count) total after runs (x, next, step, others)
+      sum =
+    let kept = so_far % modulus in
+    let small = mod-lt so_far more in
+    let next_kept : (so_far + 1) % modulus ≡ (kept + 1) % modulus =
+      sym (mod-add-mod so_far modulus 1) in
+    let cases : (kept + 1 < modulus) ⊎ (modulus ≤ kept + 1) = omega in
+    let turned : IsSum kept 1 ((so_far + 1) % modulus) = elim cases [
+      | inl fits ↦ inl (next_kept ∙ mod-eq_of_lt fits)
+      | inr full ↦ inr (omega only (is, full))
+    ] in
+    wrapped modulus more is source next (so_far + 1) count total after
+      (turns rest tt kept x next tt ((so_far + 1) % modulus) runs step (record { lower = turned }))
+      others (omega only sum)
+
+pub counts_wrapped {ℓ} : (modulus start end count : ℕ)
+    → 0 < modulus
+    → 2 ^ usize_bits ≡ modulus
+    → start ≤ end
+    → count ≡ (end + 1 - start) % modulus
+    → Counts {ℓ} front (span start end) count
+counts_wrapped modulus start end count more is room same =
+    let none_left = no_addresses (end + 1) end omega in
+    let source = span start end in
+    let begun =
+      subst (λ n. Runs front (Plain Tallies) source tt 0 source tt n) (sym (zero-mod modulus))
+        begins in
+    (span (end + 1) end, tt,
+      subst (λ n. Runs front (Plain Tallies) source tt 0 (span (end + 1) end) tt n) (sym same)
+        (wrapped modulus more is source source 0 (end + 1 - start) (end + 1 - start)
+          (span (end + 1) end) begun
+          (passes_front start end (end + 1 - start) (end + 1) (omega only room) omega) omega),
+      span (end + 1) end, record { lower = (none_left, none_left) })
+
+-- ---- From one version to either
+
+pub final_mapped : {A B : Type 0} (g : A → B) (xs : List A) → final (map g xs) ≡ mapped g (final xs)
+final_mapped g [] = refl
+final_mapped g [ x ] = refl
+final_mapped g (_ ∷ y ∷ rest) = final_mapped g (y ∷ rest)
+
+mod _ {ℓ} {S T A B : Type 0} (from : Steps {ℓ} S A) (to : Steps {ℓ} T B) (f : S → T) (g : A → B)
+    (moves : (before : S) (it : Option A) (after : S)
+      → from before it after
+      → to (f before) (mapped g it) (f after)) where
+  moved_passes : (before : S) (count : ℕ) (after : S)
+      → Passes from before count after
+      → Passes to (f before) count (f after)
+  moved_passes before zero after same = record { lower = ap f same.lower }
+  moved_passes before (suc count) after (x, next, step, others) =
+      (g x, f next, moves before (some x) next step, moved_passes next count after others)
+
+  pub moved_skips : (before : S) (count : ℕ) (it : Option A) (after : S)
+      → SkipsThenYields from before count it after
+      → SkipsThenYields to (f before) count (mapped g it) (f after)
+  moved_skips before count (some x) after skips =
+      let (passed, middle, passes, step, suffices) =
+        skips_out from before count (some x) after skips in
+      skips_in to (f before) count (some (g x)) (f after) (passed, f middle,
+        moved_passes before passed middle passes, moves middle (some x) after step, suffices)
+  moved_skips before count none after skips =
+      let (passed, middle, passes, step, suffices) = skips_out from before count none after skips in
+      skips_in to (f before) count none (f after) (passed, f middle,
+        moved_passes before passed middle passes, moves middle none after step, suffices)
+
+  moved_tallies : {source rest : S} {unit : Unit {0}} {count : ℕ}
+      → Runs from (Plain Tallies) source tt 0 rest unit count
+      → Runs to (Plain Tallies) (f source) tt 0 (f rest) unit count
+  moved_tallies begins = begins
+  moved_tallies (turns rest u kept x after v next runs step turn) =
+      turns (f rest) u kept (g x) (f after) v next (moved_tallies runs)
+        (moves rest (some x) after step) turn
+
+  pub moved_counts :
+      (source : S) (count : ℕ) → Counts from source count → Counts to (f source) count
+  moved_counts source count (rest, u, runs, after, ends) =
+      (f rest, u, moved_tallies runs, f after, moves rest none after ends)
+
+  moved_last : {source : S} {first : A} {rest : S} {unit : Unit {0}} {kept : A}
+      → Runs from (Plain Replaces) source tt first rest unit kept
+      → Runs to (Plain Replaces) (f source) tt (g first) (f rest) unit (g kept)
+  moved_last begins = begins
+  moved_last (turns rest u kept x after v next runs step turn) =
+      turns (f rest) u (g kept) (g x) (f after) v (g next) (moved_last runs)
+        (moves rest (some x) after step) (record { lower = ap g turn.lower })
+
+  pub moved_is_last :
+      (source : S) (it : Option A) → IsLast from source it → IsLast to (f source) (mapped g it)
+  moved_is_last source (some x) (first, next, step, (rest, u, runs, after, ends)) = (g first,
+      f next, moves source (some first) next step, (f rest, u, moved_last runs, f after,
+      moves rest none after ends))
+  moved_is_last source none (after, (middle, same, ends)) =
+      (f after, (f middle, record { lower = ap f same.lower }, moves middle none after ends))
+
+mod _ {ℓ} {S T A B : Type 0} (left : S → List A) (others : T → List B) (f : S → T) (g : A → B)
+    (shows : (state : S) → others (f state) ≡ map g (left state)) where
+  pub moves_front : (before : S) (it : Option A) (after : S)
+      → Lifted {ℓ} (TakesFirst left) before it after
+      → Lifted {ℓ} (TakesFirst others) (f before) (mapped g it) (f after)
+  moves_front before (some x) after step = record {
+    lower = shows before ∙ ap (map g) step.lower ∙ ap (λ rest. g x ∷ rest) (sym (shows after));
+  }
+  moves_front before none after step = record {
+    lower = (shows before ∙ ap (map g) step.lower.0, shows after ∙ ap (map g) step.lower.1);
+  }
+
+  pub moves_back : (before : S) (it : Option A) (after : S)
+      → Lifted {ℓ} (TakesLast left) before it after
+      → Lifted {ℓ} (TakesLast others) (f before) (mapped g it) (f after)
+  moves_back before (some x) after step = record {
+    lower =
+        shows before
+        ∙ ap (map g) step.lower
+        ∙ map-append g (left after) [ x ]
+        ∙ ap (λ rest. rest ++ [ g x ]) (sym (shows after));
+  }
+  moves_back before none after step = record {
+    lower = (shows before ∙ ap (map g) step.lower.0, shows after ∙ ap (map g) step.lower.1);
+  }

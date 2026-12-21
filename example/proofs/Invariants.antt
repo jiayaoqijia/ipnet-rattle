@@ -1,0 +1,24 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌
+from Rattle.example.crate.given use is_allowed-given
+from Rattle.ipnet.specs use HasEither, Net
+from native.List use get_elem?, length
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub is_allowed {𝓁} : is_allowed-given {𝓁, _}
+is_allowed = record {
+  -- None of the networks so far has the address.
+  loop-i = λ now.
+      (j : ℕ) (net : Net ⊎ Net)
+      → j < now.i
+      → get_elem? now.allowed.now j ≡ some net
+      → HasEither net now.ip.now
+      → ⊥;
+  loop-i-measure = λ now. length now.allowed - now.i;
+}

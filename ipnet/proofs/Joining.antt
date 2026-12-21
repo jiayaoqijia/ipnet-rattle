@@ -1,0 +1,552 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `aggregate` over numbers. Its networks have the same addresses as those that it was given, they rise, and no list
+-- of networks with these addresses is shorter.
+--
+-- For the last, each network of the result begins where any network must begin that has its first address and no
+-- address that isn't given. So another list with the same addresses has a network that begins within it. And these
+-- are different ones, since the networks of the result share no address.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.ipnet.crate.proofs.Lists use cover_ends, largest_says
+from Rattle.ipnet.crate.proofs.Numbers use at_start, coarser, fits_is, is_start
+from Rattle.ipnet.specs.Lists use
+    AreTruncated, IsAggregate, RiseFrom, SameAddresses, SomeHas, cover_from, fits, largest
+from Rattle.ipnet.specs.Nets use Has, Net, broadcast, network, size, trunc
+from Rattle.ipnet.specs.Steps use between, join, join_from, later
+from native.Bits use two-pow-pos
+from native.Bool use leb, ltb
+from native.List use length
+from native.Nat use div-eq_of_lt-le
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Where networks begin
+
+-- A network that has the first address of `net`, and only addresses of `Given`, doesn't begin before `net`.
+abbrev pub Begins : (w : ℕ) (Given : ℕ → Type 0) → Net → Type 0
+Begins w Given net =
+    (other : Net)
+    → ((ip : ℕ) → Has w other ip → Given ip)
+    → Has w other (network w net)
+    → network w net ≤ network w other
+
+abbrev pub AllBegin : (w : ℕ) (Given : ℕ → Type 0) → List Net → Type 0
+AllBegin w Given [] = Unit {0}
+AllBegin w Given (net ∷ rest) = Begins w Given net × AllBegin w Given rest
+
+begin_fewer : (w : ℕ) (Given Others : ℕ → Type 0)
+    → ((ip : ℕ) → Others ip → Given ip)
+    → (nets : List Net) → AllBegin w Given nets
+    → AllBegin w Others nets
+begin_fewer w Given Others all [] _ = tt
+begin_fewer w Given Others all (net ∷ rest) (here, there) =
+    (λ other only_given. here other λ ip has. all ip (only_given ip has),
+      begin_fewer w Given Others all rest there)
+
+first_has : (w : ℕ) (net : Net) → Has w net (network w net)
+first_has w net = (omega, omega)
+
+last_has : (w : ℕ) (net : Net) → Has w net (broadcast w net)
+last_has w net = (omega, omega)
+
+-- If `gap` isn't given, then a network lies before it or behind it.
+begin_below : (w gap : ℕ) (Given Others : ℕ → Type 0)
+    → (Given gap → ⊥)
+    → ((ip : ℕ) → ip < gap → Given ip → Others ip)
+    → (nets : List Net) → ((ip : ℕ) → SomeHas w nets ip → ip < gap)
+    → AllBegin w Others nets
+    → AllBegin w Given nets
+begin_below w gap Given Others never few [] below _ = tt
+begin_below w gap Given Others never few (net ∷ rest) below (here, there) =
+    (λ other given has.
+        here other
+          (λ ip within.
+            let first = below (network w net) (inl (first_has w net)) in
+            let cases : (ip < gap) ⊎ (gap ≤ ip) = omega in
+            elim cases [
+              | inl less ↦ few ip less (given ip within)
+              | inr more ↦
+                  absurd (never (given gap (omega only (has, first), omega only (more, within))))
+            ])
+          has,
+      begin_below w gap Given Others never few rest (λ ip has. below ip (inr has)) there)
+
+begin_above : (w gap : ℕ) (Given Others : ℕ → Type 0)
+    → (Given gap → ⊥)
+    → ((ip : ℕ) → gap < ip → Given ip → Others ip)
+    → (nets : List Net) → ((ip : ℕ) → SomeHas w nets ip → gap < ip)
+    → AllBegin w Others nets
+    → AllBegin w Given nets
+begin_above w gap Given Others never few [] above _ = tt
+begin_above w gap Given Others never few (net ∷ rest) above (here, there) =
+    (λ other given has.
+        here other
+          (λ ip within.
+            let first = above (network w net) (inl (first_has w net)) in
+            let cases : (gap < ip) ⊎ (ip ≤ gap) = omega in
+            elim cases [
+              | inl more ↦ few ip more (given ip within)
+              | inr less ↦
+                  absurd (never (given gap (omega only (less, within), omega only (has, first))))
+            ])
+          has,
+      begin_above w gap Given Others never few rest (λ ip has. above ip (inr has)) there)
+
+-- ---- No list is shorter
+
+-- How many networks don't begin before `from`.
+above : (w from : ℕ) → List Net → ℕ
+above w from [] = 0
+above w from (net ∷ rest) = cond (leb from (network w net)) 1 0 + above w from rest
+
+above_length : (w from : ℕ) (nets : List Net) → above w from nets ≤ length nets
+unfolding above
+above_length w from [] = omega
+above_length w from (net ∷ rest) = grind (above_length w from rest)
+
+above_fewer :
+    (w less more : ℕ) → less ≤ more → (nets : List Net) → above w more nets ≤ above w less nets
+unfolding above
+above_fewer w less more fewer [] = omega
+above_fewer w less more fewer (net ∷ rest) = grind (above_fewer w less more fewer rest)
+
+-- One of them begins between `from` and `end`.
+one_more : (w from at end : ℕ)
+    → from ≤ at
+    → at ≤ end
+    → (Given : ℕ → Type 0)
+    → ((other : Net)
+        → ((ip : ℕ) → Has w other ip → Given ip)
+        → Has w other at
+        → at ≤ network w other)
+    → (nets : List Net) → ((ip : ℕ) → SomeHas w nets ip → Given ip)
+    → SomeHas w nets at
+    → suc (above w (end + 1) nets) ≤ above w from nets
+unfolding above
+one_more w from at end low high Given begins [] given never = absurd never
+one_more w from at end low high Given begins (net ∷ rest) given (inl has) =
+    let more = begins net (λ ip within. given ip (inl within)) has in
+    let first : at ≡ network w net = omega only (more, has) in
+    let yes : leb from (network w net) ≡ true = grind only (first, low) in
+    let no : leb (end + 1) (network w net) ≡ false = grind only (first, high) in
+    let others = above_fewer w from (end + 1) (omega only (low, high)) rest in
+    grind only (yes, no, others)
+one_more w from at end low high Given begins (net ∷ rest) given (inr has) =
+    let others =
+      one_more w from at end low high Given begins rest (λ ip some. given ip (inr some)) has in
+    grind only (others, low, high)
+
+counted : (w from : ℕ) (Given : ℕ → Type 0) (nets others : List Net)
+    → RiseFrom w from nets
+    → AllBegin w Given nets
+    → ((ip : ℕ) → SomeHas w nets ip → SomeHas w others ip)
+    → ((ip : ℕ) → SomeHas w others ip → Given ip)
+    → length nets ≤ above w from others
+counted w from Given [] others _ _ _ _ = omega
+counted w from Given (net ∷ rest) others (rises, more) (begins, there) has given =
+    let later =
+      counted w (broadcast w net + 1) Given rest others more there (λ ip some. has ip (inr some))
+        given in
+    let one =
+      one_more w from (network w net) (broadcast w net) rises omega Given begins others given
+        (has (network w net) (inl (first_has w net))) in
+    omega only (later, one)
+
+pub no_shorter : (w : ℕ) (Given : ℕ → Type 0) (nets others : List Net)
+    → RiseFrom w 0 nets
+    → AllBegin w Given nets
+    → ((ip : ℕ) → SomeHas w nets ip → SomeHas w others ip)
+    → ((ip : ℕ) → SomeHas w others ip → Given ip)
+    → length nets ≤ length others
+no_shorter w Given nets others rises begins has given =
+    omega only (counted w 0 Given nets others rises begins has given, above_length w 0 others)
+
+-- ---- Two lists, one after the other
+
+has_append : (w : ℕ) (front back : List Net) (ip : ℕ)
+    → SomeHas w (front ++ back) ip ↔ (SomeHas w front ip ⊎ SomeHas w back ip)
+has_append w [] back ip = (λ it. inr it, elim [ inl never ↦ absurd never | inr it ↦ it ])
+has_append w (net ∷ rest) back ip =
+    let (out, into) = has_append w rest back ip in
+    (elim [
+      | inl it ↦ inl (inl it)
+      | inr it ↦ elim (out it) [ inl one ↦ inl (inr one) | inr one ↦ inr one ]
+    ],
+      elim [
+        | inl (inl it) ↦ inl it
+        | inl (inr it) ↦ inr (into (inl it))
+        | inr it ↦ inr (into (inr it))
+      ])
+
+rise_sooner : (w less more : ℕ)
+    → less ≤ more
+    → (nets : List Net) → RiseFrom w more nets
+    → RiseFrom w less nets
+rise_sooner w less more sooner [] _ = tt
+rise_sooner w less more sooner (net ∷ rest) (rises, others) = (omega only (sooner, rises), others)
+
+rise_append : (w from end : ℕ)
+    → from ≤ end + 1
+    → (front back : List Net) → ((ip : ℕ) → SomeHas w front ip → ip ≤ end)
+    → RiseFrom w from front
+    → RiseFrom w (end + 1) back
+    → RiseFrom w from (front ++ back)
+rise_append w from end less [] back _ _ rises = rise_sooner w from (end + 1) less back rises
+rise_append w from end less (net ∷ rest) back within (rises, others) after =
+    let last = within (broadcast w net) (inl (last_has w net)) in
+    (rises,
+      rise_append w (broadcast w net + 1) end (omega only last) rest back
+        (λ ip has. within ip (inr has)) others after)
+
+truncated_append : (w : ℕ) (front back : List Net)
+    → AreTruncated w front
+    → AreTruncated w back
+    → AreTruncated w (front ++ back)
+truncated_append w [] back _ others = others
+truncated_append w (net ∷ rest) back (is, more) others =
+    (is, truncated_append w rest back more others)
+
+begin_append : (w : ℕ) (Given : ℕ → Type 0) (front back : List Net)
+    → AllBegin w Given front
+    → AllBegin w Given back
+    → AllBegin w Given (front ++ back)
+begin_append w Given [] back _ others = others
+begin_append w Given (net ∷ rest) back (is, more) others =
+    (is, begin_append w Given rest back more others)
+
+-- ---- The networks from one address to another
+
+same_block : (k a b : ℕ) → a % 2 ^ k ≡ 0 → a ≤ b → b < a + 2 ^ k → b / 2 ^ k * 2 ^ k ≡ a
+same_block k a b even low high =
+    let start = at_start k a even in
+    let q = a / 2 ^ k in
+    let is : b / 2 ^ k ≡ q =
+      div-eq_of_lt-le (2 ^ k) (omega only (start, low)) (omega only (start, high)) in
+    ap (λ n. n * 2 ^ k) is ∙ start
+
+-- No network that lies from `start` to `end` goes on both before `at` and from there.
+abbrev Clean : (w start end at : ℕ) → Type 0
+Clean w start end at =
+    (net : Net)
+    → start ≤ network w net
+    → broadcast w net ≤ end
+    → network w net < at
+    → at ≤ broadcast w net
+    → ⊥
+
+clean_next : (w start end at p : ℕ)
+    → p ≤ w
+    → at % 2 ^ (w - p) ≡ 0
+    → ((m : ℕ) → 0 ≤ m → m < p → fits w end at m ≡ true → ⊥)
+    → Clean w start end at
+    → Clean w start end (at + 2 ^ (w - p))
+clean_next w start end at p less even least clean net from until before behind =
+    let k = w - p in
+    let j = w - net.prefix_len in
+    let first = network w net in
+    let more = two-pow-pos k in
+    let some = two-pow-pos j in
+    let place = at + 2 ^ k - 1 in
+    let sides : (first < at) ⊎ (at ≤ first) = omega in
+    elim sides [
+      | inl early ↦ clean net from until early (omega only (behind, more))
+      | inr late ↦
+          let mine = same_block k at place even (omega only more) (omega only more) in
+          let its =
+            same_block j first place (is_start j net.addr) (omega only before)
+              (omega only (behind, some, more)) in
+          let sizes : (j ≤ k) ⊎ (k < j) = omega in
+          elim sizes [
+            | inl small ↦
+                let bound = (coarser j k place small).1 in
+                omega only (bound, mine, its, behind, some, more)
+            | inr large ↦
+                let bound = (coarser k j place (omega only large)).0 in
+                let same : first ≡ at = omega only (bound, mine, its, late) in
+                least net.prefix_len omega (omega only (large, less)) (
+                  fits_is w end at net.prefix_len
+                    (ap (λ n. n % 2 ^ j) (sym same) ∙ is_start j net.addr)
+                    (omega only (same, until, some)))
+          ]
+    ]
+
+record IsCover (w start end at : ℕ) (nets : List Net) : Type 0 where
+  has : (ip : ℕ) → SomeHas w nets ip ↔ (at ≤ ip × ip ≤ end)
+  rises : RiseFrom w at nets
+  truncated : AreTruncated w nets
+  begins : AllBegin w (λ ip. start ≤ ip × ip ≤ end) nets
+
+covered : (w start end steps at : ℕ)
+    → end + 1 ≤ at + steps
+    → start ≤ at
+    → Clean w start end at
+    → IsCover w start end at (cover_from w 0 end steps at)
+covered w start end zero at enough low clean = record {
+  has = λ ip. (λ never. absurd never, λ within. omega only (within, enough));
+  rises = tt;
+  truncated = tt;
+  begins = tt;
+}
+covered w start end (suc steps) at enough low clean =
+    let cases : (at ≤ end) ⊎ (end < at) = omega in
+    elim cases [
+      | inr past ↦
+          subst (IsCover w start end at) (sym (cover_ends w 0 end (suc steps) at past)) (record {
+            has = λ ip. (λ never. absurd never, λ within. omega only (within, past));
+            rises = tt;
+            truncated = tt;
+            begins = tt;
+          })
+      | inl room ↦
+          let net = largest w 0 end at in
+          let rest = cover_from w 0 end steps (at + size w net) in
+          let (_, high, even, inside, least) = largest_says w 0 end at omega room in
+          let more = two-pow-pos (w - net.prefix_len) in
+          let first : network w net ≡ at = at_start (w - net.prefix_len) at even in
+          let others =
+            covered w start end steps (at + size w net) (omega only (enough, more)) (omega only low)
+              (clean_next w start end at net.prefix_len high even least clean) in
+          let yes : leb at end ≡ true = grind only room in
+          subst (IsCover w start end at) (sym (ap (λ b. cond b (net ∷ rest) []) yes)) (record {
+            has = λ ip.
+                (elim [
+                  | inl here ↦ (omega only (here, first), omega only (here, first, inside, more))
+                  | inr there ↦ let it = (others.has ip).0 there in (omega only it, it.1)
+                ],
+                  λ within.
+                    let sides : (ip < at + size w net) ⊎ (at + size w net ≤ ip) = omega in
+                    elim sides [
+                      | inl less ↦ inl (omega only (first, within), omega only (first, less))
+                      | inr far ↦ inr ((others.has ip).1 (far, within.1))
+                    ]);
+            rises = (omega only first,
+                subst (λ n. RiseFrom w n rest) (omega only (first, more)) others.rises);
+            truncated = (ap (λ n. record { addr = n; prefix_len = net.prefix_len }) first,
+                others.truncated);
+            begins =
+                (λ other given has.
+                    let from = given (network w other) (first_has w other) in
+                    let until = given (broadcast w other) (last_has w other) in
+                    let sides : (network w other < at) ⊎ (at ≤ network w other) = omega in
+                    elim sides [
+                      | inl early ↦
+                          absurd (clean other from.0 until.1 early (omega only (has, first)))
+                      | inr late ↦ omega only (late, first)
+                    ],
+                  others.begins);
+          })
+    ]
+
+-- ---- Spans in the order of their starts
+
+abbrev pub InSpans : List (ℕ × ℕ) → (ip : ℕ) → Type 0
+InSpans [] ip = ⊥
+InSpans (span ∷ rest) ip = (span.0 ≤ ip × ip ≤ span.1) ⊎ InSpans rest ip
+
+abbrev pub Ordered : (from : ℕ) → List (ℕ × ℕ) → Type 0
+Ordered from [] = Unit {0}
+Ordered from (span ∷ rest) = from ≤ span.0 × span.0 ≤ span.1 × Ordered span.0 rest
+
+ordered_sooner :
+    (less more : ℕ) → less ≤ more → (spans : List (ℕ × ℕ)) → Ordered more spans → Ordered less spans
+ordered_sooner less more sooner [] _ = tt
+ordered_sooner less more sooner (span ∷ rest) (low, room, others) =
+    (omega only (sooner, low), room, others)
+
+not_before :
+    (from : ℕ) (spans : List (ℕ × ℕ)) (ip : ℕ) → Ordered from spans → InSpans spans ip → from ≤ ip
+not_before from [] ip _ never = absurd never
+not_before from (span ∷ rest) ip (low, _, others) (inl here) = omega only (low, here)
+not_before from (span ∷ rest) ip (low, _, others) (inr there) =
+    omega only (low, not_before span.0 rest ip others there)
+
+record IsJoined (w start : ℕ) (Given : ℕ → Type 0) (nets : List Net) : Type 0 where
+  has : (ip : ℕ) → SomeHas w nets ip ↔ Given ip
+  rises : RiseFrom w start nets
+  truncated : AreTruncated w nets
+  begins : AllBegin w Given nets
+
+same_given : (w start : ℕ) (Given Others : ℕ → Type 0)
+    → ((ip : ℕ) → Given ip ↔ Others ip)
+    → (nets : List Net) → IsJoined w start Given nets
+    → IsJoined w start Others nets
+same_given w start Given Others same nets is = record {
+  has = λ ip. (λ it. (same ip).0 ((is.has ip).0 it), λ it. (is.has ip).1 ((same ip).1 it));
+  rises = is.rises;
+  truncated = is.truncated;
+  begins = begin_fewer w Given Others (λ ip. (same ip).1) nets is.begins;
+}
+
+between_is : (w start end : ℕ)
+    → start ≤ end
+    → IsJoined w start (λ ip. start ≤ ip × ip ≤ end) (between w start end)
+between_is w start end room =
+    let is =
+      covered w start end (end + 1 - start) start (omega only room) omega
+        λ net from until before behind. omega only (from, before) in
+    record { has = is.has; rises = is.rises; truncated = is.truncated; begins = is.begins }
+
+joined : (w start end : ℕ) (rest : List (ℕ × ℕ))
+    → start ≤ end
+    → Ordered start rest
+    → IsJoined w start (InSpans ((start, end) ∷ rest)) (join_from w start end rest)
+joined w start end [] room _ =
+    same_given w start (λ ip. start ≤ ip × ip ≤ end) (InSpans [ (start, end) ])
+      (λ ip. (λ it. inl it, elim [ inl it ↦ it | inr never ↦ absurd never ])) (between w start end)
+      (between_is w start end room)
+joined w start end (span ∷ rest) room (low, wide, others) =
+    let cases : (span.0 ≤ end + 1) ⊎ (end + 1 < span.0) = omega in
+    elim cases [
+      | inl touches ↦
+          let yes : leb span.0 (end + 1) ≡ true = grind only touches in
+          let far = later end span.1 in
+          let bounds : end ≤ far × span.1 ≤ far × ((far ≡ end) ⊎ (far ≡ span.1)) =
+            by_later end span.1 in
+          subst (IsJoined w start (InSpans ((start, end) ∷ span ∷ rest)))
+            (sym (
+              ap
+                (λ b.
+                  cond b (join_from w start far rest)
+                    (between w start end ++ join_from w span.0 span.1 rest))
+                yes))
+            (same_given w start (InSpans ((start, far) ∷ rest))
+              (InSpans ((start, end) ∷ span ∷ rest))
+              (λ ip.
+                (elim [
+                  | inl here ↦
+                      let sides : (ip ≤ end) ⊎ (end < ip) = omega in
+                      elim sides [
+                        | inl less ↦ inl (here.0, less)
+                        | inr more ↦ inr (
+                            inl (omega only (more, touches),
+                              elim bounds.2 [
+                                | inl is ↦ omega only (is, more, here)
+                                | inr is ↦ omega only (is, here)
+                              ]))
+                      ]
+                  | inr there ↦ inr (inr there)
+                ],
+                  elim [
+                    | inl here ↦ inl (here.0, omega only (here, bounds.0))
+                    | inr (inl here) ↦ inl (omega only (here, low), omega only (here, bounds.1))
+                    | inr (inr there) ↦ inr there
+                  ]))
+              (join_from w start far rest)
+              (joined w start far rest (omega only (room, bounds.0))
+                (ordered_sooner start span.0 low rest others)))
+      | inr apart ↦
+          let no : leb span.0 (end + 1) ≡ false = grind only apart in
+          let front = between w start end in
+          let back = join_from w span.0 span.1 rest in
+          let one = between_is w start end room in
+          let two = joined w span.0 span.1 rest wide others in
+          let All = InSpans ((start, end) ∷ span ∷ rest) in
+          let gap = end + 1 in
+          let starts : (ip : ℕ) → InSpans (span ∷ rest) ip → span.0 ≤ ip =
+            λ ip it. not_before span.0 (span ∷ rest) ip (omega, wide, others) it in
+          let never : All gap → ⊥ = elim [
+            | inl here ↦ omega only here
+            | inr there ↦ omega only (starts gap there, apart)
+          ] in
+          subst (IsJoined w start All)
+            (sym (ap (λ b. cond b (join_from w start (later end span.1) rest) (front ++ back)) no))
+            (record {
+              has = λ ip.
+                  let (out, into) = has_append w front back ip in
+                  (λ it. elim (out it) [
+                    | inl a ↦ inl ((one.has ip).0 a)
+                    | inr b ↦ inr ((two.has ip).0 b)
+                  ],
+                    elim [
+                      | inl a ↦ into (inl ((one.has ip).1 a))
+                      | inr b ↦ into (inr ((two.has ip).1 b))
+                    ]);
+              rises =
+                  rise_append w start end (omega only room) front back
+                    (λ ip it. ((one.has ip).0 it).1) one.rises
+                    (rise_sooner w (end + 1) span.0 (omega only apart) back two.rises);
+              truncated = truncated_append w front back one.truncated two.truncated;
+              begins =
+                  begin_append w All front back
+                    (begin_below w gap All (λ ip. start ≤ ip × ip ≤ end) never
+                      (λ ip less. elim [
+                        | inl here ↦ here
+                        | inr there ↦ absurd (omega only (starts ip there, less, apart))
+                      ])
+                      front (λ ip it. omega only ((one.has ip).0 it)) one.begins)
+                    (begin_above w gap All (InSpans (span ∷ rest)) never
+                      (λ ip more. elim [
+                        | inl here ↦ absurd (omega only (here, more))
+                        | inr there ↦ there
+                      ])
+                      back (λ ip it. omega only (starts ip ((two.has ip).0 it), apart)) two.begins);
+            })
+    ]
+  where
+    by_later : (a b : ℕ) → a ≤ later a b × b ≤ later a b × ((later a b ≡ a) ⊎ (later a b ≡ b))
+    by_later a b =
+        let cases : (a < b) ⊎ (b ≤ a) = omega in
+        elim cases [
+          | inl less ↦
+              let is : later a b ≡ b = grind only less in
+              (omega only (is, less), omega only is, inr is)
+          | inr more ↦
+              let is : later a b ≡ a = grind only more in
+              (omega only is, omega only (is, more), inl is)
+        ]
+
+join_is :
+    (w : ℕ) (spans : List (ℕ × ℕ)) → Ordered 0 spans → IsJoined w 0 (InSpans spans) (join w spans)
+join_is w [] _ = record {
+  has = λ ip. (λ never. never, λ never. never);
+  rises = tt;
+  truncated = tt;
+  begins = tt;
+}
+join_is w (span ∷ rest) (_, room, others) =
+    let is = joined w span.0 span.1 rest room others in
+    record {
+      has = is.has;
+      rises = rise_sooner w 0 span.0 omega (join_from w span.0 span.1 rest) is.rises;
+      truncated = is.truncated;
+      begins = is.begins;
+    }
+
+-- ---- What `aggregate` promises
+
+abbrev pub span_of : (w : ℕ) → Net → ℕ × ℕ
+span_of w net = (network w net, broadcast w net)
+
+abbrev pub spans_of : (w : ℕ) → List Net → List (ℕ × ℕ)
+spans_of w [] = []
+spans_of w (net ∷ rest) = span_of w net ∷ spans_of w rest
+
+in_spans : (w : ℕ) (nets : List Net) (ip : ℕ) → SomeHas w nets ip ↔ InSpans (spans_of w nets) ip
+in_spans w [] ip = (λ never. never, λ never. never)
+in_spans w (net ∷ rest) ip =
+    let (out, into) = in_spans w rest ip in
+    (elim [ inl it ↦ inl it | inr it ↦ inr (out it) ],
+      elim [ inl it ↦ inl it | inr it ↦ inr (into it) ])
+
+pub aggregate_is : (w : ℕ) (nets : List Net) (spans : List (ℕ × ℕ))
+    → Ordered 0 spans
+    → ((ip : ℕ) → InSpans (spans_of w nets) ip ↔ InSpans spans ip)
+    → IsAggregate w nets (join w spans)
+aggregate_is w nets spans ordered same =
+    let is = join_is w spans ordered in
+    let all : SameAddresses w nets (join w spans) = λ ip.
+      (λ it. (is.has ip).1 ((same ip).0 ((in_spans w nets ip).0 it)),
+        λ it. (in_spans w nets ip).1 ((same ip).1 ((is.has ip).0 it))) in
+    record {
+      same = all;
+      rise = is.rises;
+      truncated = is.truncated;
+      shortest = λ other also.
+          no_shorter w (InSpans spans) (join w spans) other is.rises is.begins
+            (λ ip it. (also ip).0 ((all ip).1 it))
+            λ ip it. (is.has ip).0 ((all ip).0 ((also ip).1 it));
+    }

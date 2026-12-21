@@ -1,0 +1,18 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.example.crate.needs use is_allowed-returns-clause-all-goal
+
+pub ruleset default_tactic = (auto)
+
+-- After the loop, none of the networks has the address.
+pub is_allowed-returns-clause-all {𝓁} : is_allowed-returns-clause-all-goal {𝓁}
+is_allowed-returns-clause-all known i net at has =
+    let inside = at_bound known.args.allowed.now i at in
+    absurd (
+      known.loop-i.invariant i net
+        (omega only (inside, known.loop-i-test.is, known.len.ensures.value)) at has)

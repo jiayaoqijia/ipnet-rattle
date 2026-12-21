@@ -1,0 +1,15 @@
+{
+  "name": "ipnet-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use ipnet-rattle, proved IPv4 and IPv6 networks for Rattle: which addresses a network has, hosts, subnets, the shortest list from aggregate, and texts such as 10.0.0.0/8.",
+  "plugins": [
+    {
+      "name": "ipnet-rattle",
+      "source": "./",
+      "description": "Use ipnet-rattle, proved IPv4 and IPv6 networks for Rattle: which addresses a network has, hosts, subnets, the shortest list from aggregate, and texts such as 10.0.0.0/8."
+    }
+  ]
+}

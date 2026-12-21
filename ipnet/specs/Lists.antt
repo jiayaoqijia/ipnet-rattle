@@ -1,0 +1,137 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which addresses and networks the iterators give, and what `aggregate` promises.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.ipnet.specs.Nets use Has, Net, broadcast, network, size, trunc
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Addresses
+
+-- So many numbers from `start` on.
+abbrev pub row : (start count : ℕ) → List ℕ
+row start zero = []
+row start (suc count) = start ∷ row (start + 1) count
+
+-- From one address to another, with both ends. There is none if the end is before the start.
+pub record Span : Type 0 where
+  pub start : ℕ
+  pub end : ℕ
+
+abbrev pub addresses : Span → List ℕ
+addresses span = row span.start (span.end + 1 - span.start)
+
+-- The hosts of an IPv4 network are all its addresses but the first and the last. If the prefix length is 31 or
+-- 32, there are just two addresses or one, and all are hosts.
+abbrev pub hosts_v4 : Net → List ℕ
+hosts_v4 net =
+    cond (ltb net.prefix_len 31) (row (network 32 net + 1) (size 32 net - 2))
+      (row (network 32 net) (size 32 net))
+
+-- In IPv6 every address is a host.
+abbrev pub hosts_v6 : Net → List ℕ
+hosts_v6 net = row (network 128 net) (size 128 net)
+
+-- ---- Networks
+
+-- So many networks of one length from `start` on.
+abbrev pub blocks : (w prefix_len start count : ℕ) → List Net
+blocks w prefix_len start zero = []
+blocks w prefix_len start (suc count) =
+    record { addr = start; prefix_len = prefix_len }
+    ∷ blocks w prefix_len (start + 2 ^ (w - prefix_len)) count
+
+-- All networks of the length `prefix_len` in a network, whose own length is at most that.
+abbrev pub subnets : (w : ℕ) → Net → (prefix_len : ℕ) → List Net
+subnets w net prefix_len = blocks w prefix_len (network w net) (2 ^ (prefix_len - net.prefix_len))
+
+-- From one address to another, with both ends, in networks whose prefix lengths are at least `min_prefix_len`.
+pub record Cut : Type 0 where
+  pub start : ℕ
+  pub end : ℕ
+  pub min_prefix_len : ℕ
+
+-- Whether a network of this length can begin at `start` and not go past `end`.
+abbrev pub fits : (w end start prefix_len : ℕ) → Bool
+fits w end start prefix_len =
+    eqb (start % 2 ^ (w - prefix_len)) 0 && leb (start + 2 ^ (w - prefix_len)) (end + 1)
+
+-- The first of the lengths from `prefix_len` on that fits. `more` says how many there are to try.
+abbrev pub shortest_from : (w end start more prefix_len : ℕ) → ℕ
+shortest_from w end start zero prefix_len = prefix_len
+shortest_from w end start (suc more) prefix_len =
+    cond (fits w end start prefix_len) prefix_len (shortest_from w end start more (prefix_len + 1))
+
+-- The largest network that can begin at `start`.
+abbrev pub largest : (w min_prefix_len end start : ℕ) → Net
+largest w min_prefix_len end start = record {
+  addr = start;
+  prefix_len = shortest_from w end start (w - min_prefix_len) min_prefix_len;
+}
+
+-- The largest network that can begin at `start`, then the largest behind it, and so on up to `end`. `steps` only
+-- has to be large enough, and the count of the addresses is.
+abbrev pub cover_from : (w min_prefix_len end steps start : ℕ) → List Net
+cover_from w min_prefix_len end zero start = []
+cover_from w min_prefix_len end (suc steps) start =
+    cond (leb start end)
+      (largest w min_prefix_len end start
+        ∷ cover_from w min_prefix_len end steps
+            (start + size w (largest w min_prefix_len end start)))
+      []
+
+abbrev pub cover : (w : ℕ) → Cut → List Net
+cover w cut = cover_from w cut.min_prefix_len cut.end (cut.end + 1 - cut.start) cut.start
+
+-- ---- Aggregation
+
+-- One of the networks has the address.
+abbrev pub SomeHas : (w : ℕ) → List Net → (ip : ℕ) → Type 0
+SomeHas w [] ip = ⊥
+SomeHas w (net ∷ rest) ip = Has w net ip ⊎ SomeHas w rest ip
+
+abbrev pub SameAddresses : (w : ℕ) → List Net → List Net → Type 0
+SameAddresses w a b = (ip : ℕ) → SomeHas w a ip ↔ SomeHas w b ip
+
+-- Each network begins after the end of the one before. So they are sorted, and no two share an address. The
+-- first doesn't begin before `from`.
+abbrev pub RiseFrom : (w from : ℕ) → List Net → Type 0
+RiseFrom w from [] = Unit {0}
+RiseFrom w from (net ∷ rest) = from ≤ network w net × RiseFrom w (broadcast w net + 1) rest
+
+-- The address of each is the first of its block.
+abbrev pub AreTruncated : (w : ℕ) → List Net → Type 0
+AreTruncated w [] = Unit {0}
+AreTruncated w (net ∷ rest) = (trunc w net ≡ net) × AreTruncated w rest
+
+pub record IsAggregate (w : ℕ) (nets result : List Net) : Type 0 where
+  pub same : SameAddresses w nets result
+  pub rise : RiseFrom w 0 result
+  pub truncated : AreTruncated w result
+  -- No list of networks with the same addresses is shorter, whatever its order.
+  pub shortest : (other : List Net) → SameAddresses w nets other → length result ≤ length other
+
+-- The networks of one version, in their order.
+abbrev pub v4s : List (Net ⊎ Net) → List Net
+v4s [] = []
+v4s (inl net ∷ rest) = net ∷ v4s rest
+v4s (inr net ∷ rest) = v4s rest
+
+abbrev pub v6s : List (Net ⊎ Net) → List Net
+v6s [] = []
+v6s (inl net ∷ rest) = v6s rest
+v6s (inr net ∷ rest) = net ∷ v6s rest
+
+-- First the aggregate of the IPv4 networks, and then that of the IPv6 ones.
+abbrev pub IsAggregateEither : (nets result : List (Net ⊎ Net)) → Type 0
+IsAggregateEither nets result =
+    (a : List Net) × (b : List Net) × IsAggregate 32 (v4s nets) a
+    × IsAggregate 128 (v6s nets) b
+    × (result ≡ map inl a ++ map inr b)

@@ -1,0 +1,128 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the functions for IPv6.
+
+from RattleGenerated.Prelude use ThisTarget
+mod V6 ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use TrailingZeros
+from Rattle.ipnet.crate.needs use
+    mask-ipv6_mask_to_prefix-returns-goal, v6-first_of-returns-goal, v6-hostmask_of-returns-goal,
+    v6-impl-Contains-a-Ipv6Addr-for-Ipv6Net-contains-overflow_add-start-goal,
+    v6-impl-Contains-a-Ipv6Net-for-Ipv6Net-contains-overflow_add-other_start-goal,
+    v6-impl-Contains-a-Ipv6Net-for-Ipv6Net-contains-overflow_add-start-goal,
+    v6-impl-Ipv6Net-broadcast-overflow_add-result-goal, v6-impl-Ipv6Net-hosts-overflow_add-end-goal,
+    v6-impl-Ipv6Net-subnets-returns-goal
+from Rattle.ipnet.crate.proofs.Lists use cover_subnets
+from Rattle.ipnet.crate.proofs.Numbers use
+    block_fits, mask_is, mask_zeros, ones_shifted, without_low, zeros_at_most
+from Rattle.ipnet.specs.Lists use cover
+from Rattle.ipnet.specs.Nets use Net, network
+from native.Bits use two-pow-pos
+from std.Bool use false, true
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub v6-hostmask_of-returns {𝓁} : v6-hostmask_of-returns-goal {𝓁}
+v6-hostmask_of-returns known =
+    known.unbounded_shr.ensures.value ∙ ones_shifted 128 known.args.prefix_len known.requires
+
+pub v6-first_of-returns {𝓁} : v6-first_of-returns-goal {𝓁}
+v6-first_of-returns known =
+    rw known.hostmask_of.ensures.value (without_low (128 - known.args.prefix_len) known.args.addr)
+
+-- The last address of a network is an address.
+ends : (p addr first mask : ℕ)
+    → p ≤ 128
+    → addr < 2 ^ 128
+    → first ≡ addr / 2 ^ (128 - p) * 2 ^ (128 - p)
+    → mask ≡ 2 ^ (128 - p) - 1
+    → first + mask < 2 ^ 128
+ends p addr first mask less small is masked =
+    omega only (block_fits 128 (128 - p) addr omega small, two-pow-pos (128 - p), is, masked)
+
+pub v6-impl-Ipv6Net-broadcast-overflow_add-result {𝓁} :
+    v6-impl-Ipv6Net-broadcast-overflow_add-result-goal {𝓁}
+v6-impl-Ipv6Net-broadcast-overflow_add-result known =
+    ends known.fields_of-self.prefix_len known.to_bits.result known.first_of.result
+      known.hostmask_of.result known.invariant_of-self.valid known.to_bits.range
+      known.first_of.ensures.value known.hostmask_of.ensures.value
+
+pub v6-impl-Ipv6Net-hosts-overflow_add-end {𝓁} : v6-impl-Ipv6Net-hosts-overflow_add-end-goal {𝓁}
+v6-impl-Ipv6Net-hosts-overflow_add-end known =
+    ends known.fields_of-self.prefix_len known.to_bits.result known.first_of-start.result
+      known.hostmask_of.result known.invariant_of-self.valid known.to_bits.range
+      known.first_of-start.ensures.value known.hostmask_of.ensures.value
+
+pub v6-impl-Ipv6Net-subnets-returns {𝓁} : v6-impl-Ipv6Net-subnets-returns-goal {𝓁}
+v6-impl-Ipv6Net-subnets-returns known =
+    let more : known.fields_of-self.prefix_len ≤ known.args.new_prefix_len =
+      known.if-prefix_len-new_prefix_len.is in
+    let less : known.args.new_prefix_len ≤ 128 = known.if-new_prefix_len-gt128.is in
+    let len = ap (λ (net : Net). net.prefix_len) known.fields_of-self.is in
+    (omega only (len, more), less,
+      ap (cover 128) (
+          known.new.ensures.value
+          ∙ ap
+              (λ n. record {
+                start = n;
+                end = known.broadcast.result;
+                min_prefix_len = known.args.new_prefix_len;
+              })
+              known.network.ensures.value
+          ∙ ap
+              (λ n. record {
+                start = network 128 known.args.self.now;
+                end = n;
+                min_prefix_len = known.args.new_prefix_len;
+              })
+              known.broadcast.ensures.value)
+        ∙ cover_subnets 128 known.args.self.now known.args.new_prefix_len (omega only (len, more))
+            less)
+
+pub v6-impl-Contains-a-Ipv6Addr-for-Ipv6Net-contains-overflow_add-start {𝓁} :
+    v6-impl-Contains-a-Ipv6Addr-for-Ipv6Net-contains-overflow_add-start-goal {𝓁}
+v6-impl-Contains-a-Ipv6Addr-for-Ipv6Net-contains-overflow_add-start known =
+    ends known.fields_of-self.prefix_len known.to_bits.result known.first_of-start.result
+      known.hostmask_of.result known.invariant_of-self.valid known.to_bits.range
+      known.first_of-start.ensures.value known.hostmask_of.ensures.value
+
+pub v6-impl-Contains-a-Ipv6Net-for-Ipv6Net-contains-overflow_add-other_start {𝓁} :
+    v6-impl-Contains-a-Ipv6Net-for-Ipv6Net-contains-overflow_add-other_start-goal {𝓁}
+v6-impl-Contains-a-Ipv6Net-for-Ipv6Net-contains-overflow_add-other_start known =
+    ends known.fields_of-other.prefix_len known.to_bits-2.result known.first_of-other_start.result
+      known.hostmask_of.result known.invariant_of-other.valid known.to_bits-2.range
+      known.first_of-other_start.ensures.value known.hostmask_of.ensures.value
+
+pub v6-impl-Contains-a-Ipv6Net-for-Ipv6Net-contains-overflow_add-start {𝓁} :
+    v6-impl-Contains-a-Ipv6Net-for-Ipv6Net-contains-overflow_add-start-goal {𝓁}
+v6-impl-Contains-a-Ipv6Net-for-Ipv6Net-contains-overflow_add-start known =
+    ends known.fields_of-self.prefix_len known.to_bits.result known.first_of-start.result
+      known.hostmask_of-then-start-other_start.result known.invariant_of-self.valid
+      known.to_bits.range known.first_of-start.ensures.value
+      known.hostmask_of-then-start-other_start.ensures.value
+
+pub mask-ipv6_mask_to_prefix-returns {𝓁} : mask-ipv6_mask_to_prefix-returns-goal {𝓁}
+mask-ipv6_mask_to_prefix-returns known =
+    let mask = known.args.mask in
+    let p = known.prefix_len.result in
+    let zeros =
+      subst (λ n. TrailingZeros 128 n known.trailing_zeros.result) known.to_bits.ensures.value
+        known.trailing_zeros.ensures.value in
+    let sized : p ≤ 128 = omega only known.prefix_len.is in
+    let whole = mask_is 128 p in
+    elim known.if-to_bits.branch [
+      | inl way ↦
+          let is : mask ≡ 2 ^ 128 - 2 ^ (128 - p) = omega only (way.if-to_bits.is,
+            known.to_bits-2.ensures.value, known.hostmask_of.ensures.value, whole) in
+          rw way.value-is (sized, is)
+      | inr way ↦ rw way.value-is λ n is.
+          let same : n ≡ p =
+            mask_zeros 128 n mask known.trailing_zeros.result is zeros ∙ sym known.prefix_len.is in
+          let is_p : mask ≡ 2 ^ 128 - 2 ^ (128 - p) =
+            subst (λ m. mask ≡ 2 ^ 128 - 2 ^ (128 - m)) same is.1 in
+          way.if-to_bits.is (
+            omega only
+              (is_p, known.to_bits-2.ensures.value, known.hostmask_of.ensures.value, whole))
+    ]

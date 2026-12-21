@@ -1,0 +1,260 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the iterators of either version. Each follows from that of the version.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Either ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Skipping use Counts
+from Rattle.core.specs.Traits.Iterator use Lifted, SkipsThenYields, Steps
+from Rattle.core.specs.Traits.Iterator.Results use IsLast
+from Rattle.ipnet.crate.needs use
+    error-impl-fmt-Display-for-AddrParseError-fmt-returns-goal,
+    error-impl-fmt-Display-for-PrefixLenError-fmt-returns-goal,
+    net-impl-Contains-a-IpNet-for-IpNet-contains-returns-goal,
+    net-impl-IpNet-with_netmask-returns-goal,
+    range-impl-DoubleEndedIterator-for-IpAddrRange-next_back-returns-goal,
+    range-impl-DoubleEndedIterator-for-IpAddrRange-nth_back-returns-goal,
+    range-impl-IpAddrRange-max-returns-goal, range-impl-Iterator-for-IpAddrRange-count-returns-goal,
+    range-impl-Iterator-for-IpAddrRange-last-returns-goal,
+    range-impl-Iterator-for-IpAddrRange-nth-returns-goal
+from Rattle.ipnet.crate.proofs.Numbers use one_length
+from Rattle.ipnet.crate.proofs.Rows use
+    final_mapped, lasts_by, moved_counts, moved_is_last, moved_skips, moves_back, moves_front
+from Rattle.ipnet.specs.Lists use Span, addresses
+from Rattle.ipnet.specs.Nets use Includes, IncludesEither, Net, network, width
+from Rattle.ipnet.specs.Steps use
+    CheckedEither, IsEitherMaskOf, TakesFirst, TakesLast, addresses_either, final, mapped, with_len
+from Rattle.std.specs.Lemmas.Fmt use writes_some
+from RattleGenerated.Prelude use Err, Ok, Result
+from std.Bool use Bool, true
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev front {ℓ} : Steps {ℓ} Span ℕ
+front = Lifted (TakesFirst addresses)
+
+abbrev back {ℓ} : Steps {ℓ} Span ℕ
+back = Lifted (TakesLast addresses)
+
+abbrev front_either {ℓ} : Steps {ℓ} (Span ⊎ Span) (ℕ ⊎ ℕ)
+front_either = Lifted (TakesFirst addresses_either)
+
+abbrev back_either {ℓ} : Steps {ℓ} (Span ⊎ Span) (ℕ ⊎ ℕ)
+back_either = Lifted (TakesLast addresses_either)
+
+-- A statement on the state before, the item and the state after, moved along equations.
+along {ℓ} :
+    {S I : Type 0} (P : S → I → S → Type ℓ) {before before' : S} {it it' : I} {after after' : S}
+    → before ≡ before'
+    → it ≡ it'
+    → after ≡ after'
+    → P before' it' after'
+    → P before it after
+along P {before = before} {it' = it'} {after = after} {after' = after'} one two three holds =
+    subst (λ s. P s _ after) (sym one)
+      (subst (λ x. P _ x after) (sym two) (subst (P _ it') (sym three) holds))
+
+pub range-impl-IpAddrRange-max-returns {𝓁} : range-impl-IpAddrRange-max-returns-goal {𝓁}
+range-impl-IpAddrRange-max-returns known = elim known.match-self.branch [
+  | inl way ↦
+      way.value-is
+      ∙ way.left.ensures.value
+      ∙ ap (mapped inl) way.max.ensures.value
+      ∙ sym (
+          ap (λ it. final (addresses_either it)) way.in-V4.is
+          ∙ final_mapped inl (addresses way.in-V4.field-0))
+  | inr way ↦
+      way.value-is
+      ∙ way.right.ensures.value
+      ∙ ap (mapped inr) way.max-in-V6.ensures.value
+      ∙ sym (
+          ap (λ it. final (addresses_either it)) way.in-V6.is
+          ∙ final_mapped inr (addresses way.in-V6.field-0))
+]
+
+pub range-impl-Iterator-for-IpAddrRange-nth-returns {𝓁} :
+    range-impl-Iterator-for-IpAddrRange-nth-returns-goal {𝓁}
+range-impl-Iterator-for-IpAddrRange-nth-returns _ known =
+    let n = known.args.n in
+    elim known.match-self.branch [
+      | inl way ↦
+          along (λ a it b. SkipsThenYields {𝓁} front_either a n it b) way.in-V4.is
+            (way.value-is ∙ way.left.ensures.value) (known.end-self ∙ way.self-is)
+            (moved_skips front front_either inl inl
+              (moves_front addresses addresses_either inl inl λ _. refl) way.in-V4.field-0 n
+              way.nth.result way.borrow-range.new way.nth.ensures.value)
+      | inr way ↦
+          along (λ a it b. SkipsThenYields {𝓁} front_either a n it b) way.in-V6.is
+            (way.value-is ∙ way.right.ensures.value) (known.end-self ∙ way.self-is)
+            (moved_skips front front_either inr inr
+              (moves_front addresses addresses_either inr inr λ _. refl) way.in-V6.field-0 n
+              way.nth-in-V6.result way.borrow-range-in-V6.new way.nth-in-V6.ensures.value)
+    ]
+
+pub range-impl-DoubleEndedIterator-for-IpAddrRange-nth_back-returns {𝓁} :
+    range-impl-DoubleEndedIterator-for-IpAddrRange-nth_back-returns-goal {𝓁}
+range-impl-DoubleEndedIterator-for-IpAddrRange-nth_back-returns _ known =
+    let n = known.args.n in
+    elim known.match-self.branch [
+      | inl way ↦
+          along (λ a it b. SkipsThenYields {𝓁} back_either a n it b) way.in-V4.is
+            (way.value-is ∙ way.left.ensures.value) (known.end-self ∙ way.self-is)
+            (moved_skips back back_either inl inl
+              (moves_back addresses addresses_either inl inl λ _. refl) way.in-V4.field-0 n
+              way.nth_back.result way.borrow-range.new way.nth_back.ensures.value)
+      | inr way ↦
+          along (λ a it b. SkipsThenYields {𝓁} back_either a n it b) way.in-V6.is
+            (way.value-is ∙ way.right.ensures.value) (known.end-self ∙ way.self-is)
+            (moved_skips back back_either inr inr
+              (moves_back addresses addresses_either inr inr λ _. refl) way.in-V6.field-0 n
+              way.nth_back-in-V6.result way.borrow-range-in-V6.new way.nth_back-in-V6.ensures.value)
+    ]
+
+pub range-impl-DoubleEndedIterator-for-IpAddrRange-next_back-returns {𝓁} :
+    range-impl-DoubleEndedIterator-for-IpAddrRange-next_back-returns-goal {𝓁}
+range-impl-DoubleEndedIterator-for-IpAddrRange-next_back-returns known =
+    elim known.match-self.branch [
+      | inl way ↦
+          along (back_either {𝓁}) way.in-V4.is (way.value-is ∙ way.left.ensures.value)
+            (known.end-self ∙ way.self-is)
+            (moves_back addresses addresses_either inl inl (λ _. refl) way.in-V4.field-0
+              way.next_back.result way.borrow-range.new way.next_back.ensures.value)
+      | inr way ↦
+          along (back_either {𝓁}) way.in-V6.is (way.value-is ∙ way.right.ensures.value)
+            (known.end-self ∙ way.self-is)
+            (moves_back addresses addresses_either inr inr (λ _. refl) way.in-V6.field-0
+              way.next_back-in-V6.result way.borrow-range-in-V6.new
+              way.next_back-in-V6.ensures.value)
+    ]
+
+pub range-impl-Iterator-for-IpAddrRange-count-returns {𝓁} :
+    range-impl-Iterator-for-IpAddrRange-count-returns-goal {𝓁}
+range-impl-Iterator-for-IpAddrRange-count-returns _ known = elim known.match-self.branch [
+  | inl way ↦
+      along (λ a n _. Counts {𝓁} front_either a n) {after = known.args.self}
+        {after' = known.args.self} way.in-V4.is way.value-is refl
+        (moved_counts front front_either inl inl
+          (moves_front addresses addresses_either inl inl λ _. refl) way.in-V4.field-0
+          way.count.result way.count.ensures.value)
+  | inr way ↦
+      along (λ a n _. Counts {𝓁} front_either a n) {after = known.args.self}
+        {after' = known.args.self} way.in-V6.is way.value-is refl
+        (moved_counts front front_either inr inr
+          (moves_front addresses addresses_either inr inr λ _. refl) way.in-V6.field-0
+          way.count-in-V6.result way.count-in-V6.ensures.value)
+]
+
+lasts_either {ℓ} : (range : Span ⊎ Span) (it : Option (ℕ ⊎ ℕ))
+    → it ≡ final (addresses_either range)
+    → IsLast {ℓ} front_either range it
+lasts_either (inl range) it is =
+    subst (IsLast front_either (inl range)) (sym (is ∙ final_mapped inl (addresses range))) (
+      moved_is_last front front_either inl inl
+        (moves_front addresses addresses_either inl inl λ _. refl) range (final (addresses range))
+        (lasts_by range.start range.end (final (addresses range)) refl))
+lasts_either (inr range) it is =
+    subst (IsLast front_either (inr range)) (sym (is ∙ final_mapped inr (addresses range))) (
+      moved_is_last front front_either inr inr
+        (moves_front addresses addresses_either inr inr λ _. refl) range (final (addresses range))
+        (lasts_by range.start range.end (final (addresses range)) refl))
+
+pub range-impl-Iterator-for-IpAddrRange-last-returns {𝓁} :
+    range-impl-Iterator-for-IpAddrRange-last-returns-goal {𝓁}
+range-impl-Iterator-for-IpAddrRange-last-returns _ known =
+    lasts_either known.args.self known.max.result known.max.ensures.value
+
+-- ---- Which networks a network has. One of the other version isn't among them, since it has an address.
+
+both_v4 : (a b : Net) → Includes 32 a b ↔ IncludesEither (inl a) (inl b)
+both_v4 a b = (λ it. elim [ inl ip ↦ it ip | inr _ ↦ λ never. never ], λ it ip. it (inl ip))
+
+both_v6 : (a b : Net) → Includes 128 a b ↔ IncludesEither (inr a) (inr b)
+both_v6 a b = (λ it. elim [ inl _ ↦ λ never. never | inr ip ↦ it ip ], λ it ip. it (inr ip))
+
+mixed : (a b : Net) → IncludesEither (inl a) (inr b) → ⊥
+mixed a b it = it (inr (network 128 b)) (omega, omega)
+
+mixed_back : (a b : Net) → IncludesEither (inr a) (inl b) → ⊥
+mixed_back a b it = it (inl (network 32 b)) (omega, omega)
+
+includes_is : {a b outer inner : Net ⊎ Net} {result found : Bool}
+    → outer ≡ a
+    → inner ≡ b
+    → result ≡ found
+    → (found ≡ true ↔ IncludesEither a b)
+    → result ≡ true ↔ IncludesEither outer inner
+includes_is outer_is inner_is is it = (λ yes. rw (outer_is, inner_is) (it.0 (sym is ∙ yes)),
+    λ all. is ∙ it.1 (rw (outer_is, inner_is) at all))
+
+pub net-impl-Contains-a-IpNet-for-IpNet-contains-returns {𝓁} :
+    net-impl-Contains-a-IpNet-for-IpNet-contains-returns-goal {𝓁}
+net-impl-Contains-a-IpNet-for-IpNet-contains-returns known = elim known.after-match.branch [
+  | inl way ↦
+      let same = both_v4 way.in-V4.field-0 way.in-V4-2.field-0 in
+      let says = way.contains.ensures.value in
+      includes_is way.in-V4.is way.in-V4-2.is way.value-is
+        (λ yes. same.0 (says.0 yes), λ all. says.1 (same.1 all))
+  | inr (inl way) ↦
+      let same = both_v6 way.in-V6-2.field-0 way.in-V6-3.field-0 in
+      let says = way.contains-in-V6.ensures.value in
+      includes_is way.in-V6-2.is way.in-V6-3.is way.value-is
+        (λ yes. same.0 (says.0 yes), λ all. says.1 (same.1 all))
+  | inr (inr way) ↦ elim way.match.branch [
+    | inl it ↦ includes_is it.in-V4.is it.in-V6.is way.value-is (λ never. absurd (grind only never),
+        λ all. absurd (mixed it.in-V4.field-0 it.in-V6.field-0 all))
+    | inr it ↦
+        includes_is it.in-V6-2.is it.in-V4-3.is way.value-is (λ never. absurd (grind only never),
+          λ all. absurd (mixed_back it.in-V6-2.field-0 it.in-V4-3.field-0 all))
+  ]
+]
+
+-- ---- A mask of either version
+
+one_length_either : (mask : ℕ ⊎ ℕ) (n m : ℕ) → IsEitherMaskOf mask n → IsEitherMaskOf mask m → n ≡ m
+one_length_either (inl mask) n m = one_length 32 mask n m
+one_length_either (inr mask) n m = one_length 128 mask n m
+
+abbrev Masked : {E : Type 0} (ip mask : ℕ ⊎ ℕ) → Result (Net ⊎ Net) E → Type 0
+Masked ip mask (Ok net) = (n : ℕ) × IsEitherMaskOf mask n × (n ≤ width ip) × (net ≡ with_len ip n)
+Masked ip mask (Err _) = (n : ℕ) → IsEitherMaskOf mask n → width ip < n
+
+masked : {E : Type 0} (ip mask : ℕ ⊎ ℕ) (n : ℕ)
+    → IsEitherMaskOf mask n
+    → (result : Result (Net ⊎ Net) E) → CheckedEither ip n result
+    → Masked ip mask result
+masked ip mask n is (Ok net) (low, net_is) = (n, is, low, net_is)
+masked ip mask n is (Err _) large =
+    λ m other. omega only (large, one_length_either mask n m is other)
+
+abbrev Unmasked : {E : Type 0} (mask : ℕ ⊎ ℕ) → Result ℕ E → Type 0
+Unmasked mask (Ok n) = IsEitherMaskOf mask n
+Unmasked mask (Err _) = (n : ℕ) → IsEitherMaskOf mask n → ⊥
+
+pub net-impl-IpNet-with_netmask-returns {𝓁} : net-impl-IpNet-with_netmask-returns-goal {𝓁}
+net-impl-IpNet-with_netmask-returns known =
+    let ip = known.args.ip in
+    let mask = known.args.netmask in
+    elim known.match-ip_mask_to_prefix.branch [
+      | inl way ↦ subst (Masked ip mask) (sym way.value-is) (
+          masked ip mask way.in-Ok.field-0
+            (subst (Unmasked mask) way.in-Ok.is known.ip_mask_to_prefix.ensures.value)
+            way.new.result way.new.ensures.value)
+      | inr way ↦
+          let none_is = subst (Unmasked mask) way.in-Err.is known.ip_mask_to_prefix.ensures.value in
+          subst (Masked ip mask) (sym way.value-is) λ n is. absurd (none_is n is)
+    ]
+
+-- ---- Errors
+
+pub error-impl-fmt-Display-for-PrefixLenError-fmt-returns {𝓁} :
+    error-impl-fmt-Display-for-PrefixLenError-fmt-returns-goal {𝓁}
+error-impl-fmt-Display-for-PrefixLenError-fmt-returns known =
+    writes_some _ known.write_str.ensures.value tt
+
+pub error-impl-fmt-Display-for-AddrParseError-fmt-returns {𝓁} :
+    error-impl-fmt-Display-for-AddrParseError-fmt-returns-goal {𝓁}
+error-impl-fmt-Display-for-AddrParseError-fmt-returns known =
+    writes_some _ known.write_str.ensures.value tt

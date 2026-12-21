@@ -1,0 +1,49 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! From a mask such as `255.255.255.0` to its prefix length.
+
+use crate::error::PrefixLenError;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// The prefix length of a mask, or an error if there are other bits than leading ones.
+pub fn ip_mask_to_prefix(mask: IpAddr) -> Result<u8, PrefixLenError>
+    ensures {
+        elim result [
+          | Ok n ↦ specs.IsEitherMaskOf mask n
+          | Err _ ↦ (n : ℕ) → specs.IsEitherMaskOf mask n → ⊥
+        ]
+    }
+{
+    match mask {
+        IpAddr::V4(mask) => ipv4_mask_to_prefix(mask),
+        IpAddr::V6(mask) => ipv6_mask_to_prefix(mask),
+    }
+}
+
+/// The same for an IPv4 mask.
+pub fn ipv4_mask_to_prefix(mask: Ipv4Addr) -> Result<u8, PrefixLenError>
+    ensures {
+        elim result [
+          | Ok n ↦ specs.IsMaskOf 32 mask n
+          | Err _ ↦ (n : ℕ) → specs.IsMaskOf 32 mask n → ⊥
+        ]
+    }
+{
+    // The zeros at the end of a mask are as many as the host bits.
+    let prefix_len = (32 - mask.to_bits().trailing_zeros()) as u8;
+    if mask.to_bits() == u32::MAX - crate::v4::hostmask_of(prefix_len) { Ok(prefix_len) } else { Err(PrefixLenError) }
+}
+
+/// The same for an IPv6 mask.
+pub fn ipv6_mask_to_prefix(mask: Ipv6Addr) -> Result<u8, PrefixLenError>
+    ensures {
+        elim result [
+          | Ok n ↦ specs.IsMaskOf 128 mask n
+          | Err _ ↦ (n : ℕ) → specs.IsMaskOf 128 mask n → ⊥
+        ]
+    }
+{
+    let prefix_len = (128 - mask.to_bits().trailing_zeros()) as u8;
+    if mask.to_bits() == u128::MAX - crate::v6::hostmask_of(prefix_len) { Ok(prefix_len) } else { Err(PrefixLenError) }
+}

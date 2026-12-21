@@ -1,0 +1,143 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The shortest list of networks with the same addresses.
+
+use crate::net::IpNet;
+use crate::subnets_v4::Ipv4Subnets;
+use crate::subnets_v6::Ipv6Subnets;
+use crate::v4::Ipv4Net;
+use crate::v6::Ipv6Net;
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+impl Ipv4Net {
+    /// The shortest list of networks that have the same addresses as these together. It is sorted, and no two of
+    /// them share an address.
+    pub fn aggregate(networks: &Vec<Ipv4Net>) -> Vec<Ipv4Net>
+        ensures { specs.IsAggregate 32 networks.now result }
+    {
+        let mut spans: Vec<(u32, u32)> = Vec::with_capacity(networks.len());
+        for net in networks {
+            spans.push((net.network().to_bits(), net.broadcast().to_bits()));
+        }
+        spans.sort_unstable();
+        ipv4_join(&spans)
+    }
+}
+
+/// Appends the networks from `start` to `end`.
+#[inline]
+fn ipv4_cover(nets: &mut Vec<Ipv4Net>, start: u32, end: u32)
+    ensures { nets.new ≡ nets.old ++ specs.cover 32 (record { start = start; end = end; min_prefix_len = 0 }) }
+{
+    let mut left = Ipv4Subnets::new(Ipv4Addr::from_bits(start), Ipv4Addr::from_bits(end), 0);
+    'cover: while let Some(net) = left.next() {
+        nets.push(net);
+    }
+}
+
+/// Goes over the spans in the order of their starts. Those that touch become one.
+fn ipv4_join(spans: &[(u32, u32)]) -> Vec<Ipv4Net>
+    ensures { result ≡ specs.join 32 spans.now }
+{
+    let mut nets = Vec::new();
+    if spans.is_empty() {
+        return nets;
+    }
+    let (mut start, mut end) = spans[0];
+    let mut i = 1;
+    'join: while i < spans.len() {
+        let (next_start, next_end) = spans[i];
+        if next_start <= end.saturating_add(1) {
+            if end < next_end {
+                end = next_end;
+            }
+        } else {
+            ipv4_cover(&mut nets, start, end);
+            start = next_start;
+            end = next_end;
+        }
+        i += 1;
+    }
+    ipv4_cover(&mut nets, start, end);
+    nets
+}
+
+impl Ipv6Net {
+    /// The shortest list of networks that have the same addresses as these together. It is sorted, and no two of
+    /// them share an address.
+    pub fn aggregate(networks: &Vec<Ipv6Net>) -> Vec<Ipv6Net>
+        ensures { specs.IsAggregate 128 networks.now result }
+    {
+        let mut spans: Vec<(u128, u128)> = Vec::with_capacity(networks.len());
+        for net in networks {
+            spans.push((net.network().to_bits(), net.broadcast().to_bits()));
+        }
+        spans.sort_unstable();
+        ipv6_join(&spans)
+    }
+}
+
+/// Appends the networks from `start` to `end`.
+#[inline]
+fn ipv6_cover(nets: &mut Vec<Ipv6Net>, start: u128, end: u128)
+    ensures { nets.new ≡ nets.old ++ specs.cover 128 (record { start = start; end = end; min_prefix_len = 0 }) }
+{
+    let mut left = Ipv6Subnets::new(Ipv6Addr::from_bits(start), Ipv6Addr::from_bits(end), 0);
+    'cover: while let Some(net) = left.next() {
+        nets.push(net);
+    }
+}
+
+/// Goes over the spans in the order of their starts. Those that touch become one.
+fn ipv6_join(spans: &[(u128, u128)]) -> Vec<Ipv6Net>
+    ensures { result ≡ specs.join 128 spans.now }
+{
+    let mut nets = Vec::new();
+    if spans.is_empty() {
+        return nets;
+    }
+    let (mut start, mut end) = spans[0];
+    let mut i = 1;
+    'join: while i < spans.len() {
+        let (next_start, next_end) = spans[i];
+        if next_start <= end.saturating_add(1) {
+            if end < next_end {
+                end = next_end;
+            }
+        } else {
+            ipv6_cover(&mut nets, start, end);
+            start = next_start;
+            end = next_end;
+        }
+        i += 1;
+    }
+    ipv6_cover(&mut nets, start, end);
+    nets
+}
+
+impl IpNet {
+    /// The shortest list of networks that have the same addresses as these together. First come those of IPv4.
+    pub fn aggregate(networks: &Vec<IpNet>) -> Vec<IpNet>
+        ensures { specs.IsAggregateEither networks.now result }
+    {
+        let mut v4s = Vec::new();
+        let mut v6s = Vec::new();
+        'split: for net in networks {
+            match net {
+                IpNet::V4(net) => v4s.push(*net),
+                IpNet::V6(net) => v6s.push(*net),
+            }
+        }
+        let v4s = Ipv4Net::aggregate(&v4s);
+        let v6s = Ipv6Net::aggregate(&v6s);
+        let mut result = Vec::with_capacity(v4s.len() + v6s.len());
+        'left: for net in &v4s {
+            result.push(IpNet::V4(*net));
+        }
+        'right: for net in &v6s {
+            result.push(IpNet::V6(*net));
+        }
+        result
+    }
+}

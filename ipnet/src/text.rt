@@ -1,0 +1,135 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Networks as text, such as `10.0.0.0/8`.
+
+use crate::error::AddrParseError;
+use crate::net::IpNet;
+use crate::v4::Ipv4Net;
+use crate::v6::Ipv6Net;
+use std::fmt::{self, Debug, Display, Formatter};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::str::FromStr;
+
+impl Display for Ipv4Net {
+    ghost shows = { λ net. Some (specs.fmt.exactly (specs.net_v4_text net)) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.addr(), self.prefix_len())
+    }
+}
+
+impl Display for Ipv6Net {
+    ghost shows = { λ net. Some (specs.fmt.exactly (specs.net_v6_text net)) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.addr(), self.prefix_len())
+    }
+}
+
+impl Display for IpNet {
+    ghost shows = { λ net. Some (specs.fmt.exactly (specs.net_text net)) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            IpNet::V4(net) => Display::fmt(net, f),
+            IpNet::V6(net) => Display::fmt(net, f),
+        }
+    }
+}
+
+impl Debug for Ipv4Net {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Display::fmt(self, f)
+    }
+}
+
+impl Debug for Ipv6Net {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Display::fmt(self, f)
+    }
+}
+
+impl Debug for IpNet {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Display::fmt(self, f)
+    }
+}
+
+/// One digit up to `places` of them, for a number that is at most `most`.
+fn length(digits: &[u8], places: usize, most: u8) -> Option<u8>
+    requires { places ≤ 3 }
+    ensures { (n : ℕ) → result ≡ Some n ↔ specs.IsLength places most digits.now n }
+{
+    if digits.is_empty() || digits.len() > places {
+        return None;
+    }
+    let mut value = 0u32;
+    let mut i = 0;
+    'digits: while i < digits.len() {
+        let byte = digits[i];
+        if byte < b'0' || byte > b'9' {
+            return None;
+        }
+        value = value * 10 + (byte - b'0') as u32;
+        i += 1;
+    }
+    if value <= most as u32 { Some(value as u8) } else { None }
+}
+
+impl FromStr for Ipv4Net {
+    type Err = AddrParseError;
+
+    ghost from_str_gives = { specs.Parses specs.IsNetV4 };
+
+    #[partial]
+    #[never_panics]
+    fn from_str(text: &str) -> Result<Ipv4Net, AddrParseError> {
+        let Some((host, digits)) = text.rsplit_once("/") else { return Err(AddrParseError(())) };
+        let Some(prefix_len) = length(digits.as_bytes(), 2, 32) else { return Err(AddrParseError(())) };
+        match Ipv4Addr::from_str(host) {
+            Ok(addr) => Ok(Ipv4Net::with_len(addr, prefix_len)),
+            Err(_) => Err(AddrParseError(())),
+        }
+    }
+}
+
+impl FromStr for Ipv6Net {
+    type Err = AddrParseError;
+
+    ghost from_str_gives = { specs.Parses specs.IsNetV6 };
+
+    #[partial]
+    #[never_panics]
+    fn from_str(text: &str) -> Result<Ipv6Net, AddrParseError> {
+        let Some((host, digits)) = text.rsplit_once("/") else { return Err(AddrParseError(())) };
+        let Some(prefix_len) = length(digits.as_bytes(), 3, 128) else { return Err(AddrParseError(())) };
+        match Ipv6Addr::from_str(host) {
+            Ok(addr) => Ok(Ipv6Net::with_len(addr, prefix_len)),
+            Err(_) => Err(AddrParseError(())),
+        }
+    }
+}
+
+impl FromStr for IpNet {
+    type Err = AddrParseError;
+
+    ghost from_str_gives = { specs.Parses specs.IsNet };
+
+    #[partial]
+    #[never_panics]
+    fn from_str(text: &str) -> Result<IpNet, AddrParseError> {
+        let Some((host, digits)) = text.rsplit_once("/") else { return Err(AddrParseError(())) };
+        match IpAddr::from_str(host) {
+            Ok(IpAddr::V4(addr)) => match length(digits.as_bytes(), 2, 32) {
+                Some(prefix_len) => Ok(IpNet::V4(Ipv4Net::with_len(addr, prefix_len))),
+                None => Err(AddrParseError(())),
+            },
+            Ok(IpAddr::V6(addr)) => match length(digits.as_bytes(), 3, 128) {
+                Some(prefix_len) => Ok(IpNet::V6(Ipv6Net::with_len(addr, prefix_len))),
+                None => Err(AddrParseError(())),
+            },
+            Err(_) => Err(AddrParseError(())),
+        }
+    }
+}

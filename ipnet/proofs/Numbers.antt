@@ -1,0 +1,303 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Arithmetic of blocks, whose sizes are powers of 2. An address `a` is in the block of the size `2 ^ k` that begins
+-- at `a / 2 ^ k * 2 ^ k`.
+
+from Prim.Native.Nat use bit_and, log2, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use LeadingZeros, TrailingZeros
+from Rattle.ipnet.specs.Lists use fits, shortest_from
+from Rattle.ipnet.specs.Nets use IsMaskOf
+from native.Bits use
+    bit_and-two-pow-sub-one, log2_self-le, lt-log2_self, two-pow-le-two-pow, two-pow-lt-two-pow,
+    two-pow-pos
+from native.Bool use eqb, leb, ltb
+from native.Nat use
+    add-mul-mod_self_right, div-add-mod', div-div-eq-div-mul, div-eq_of_lt-le, div-lt_iff_lt-mul,
+    div-mul-le_self, le-div_iff_mul-le, mod-eq-sub-div-mul, mod-lt, mod-mod_of_dvd, mod-one,
+    mul-div_cancel, mul-le-mul_right, mul-mod_left, mul_assoc, pow-add, pow-suc
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A larger power of 2 is a multiple of a smaller one.
+pub power_split : (large small : ℕ) → small ≤ large → 2 ^ large ≡ 2 ^ (large - small) * 2 ^ small
+power_split large small less =
+    ap (λ n. 2 ^ n) {y = large - small + small} omega ∙ pow-add 2 (large - small) small
+
+pub power_next : (n : ℕ) → 2 ^ (n + 1) ≡ 2 ^ n * 2
+power_next n = pow-add 2 n 1
+
+pub block_ends : (k a : ℕ) → a / 2 ^ k * 2 ^ k ≤ a × a < a / 2 ^ k * 2 ^ k + 2 ^ k
+block_ends k a = let more = two-pow-pos k in omega only (div-add-mod' a (2 ^ k), mod-lt a more)
+
+-- The block doesn't go past the last address.
+pub block_fits : (w k a : ℕ) → k ≤ w → a < 2 ^ w → a / 2 ^ k * 2 ^ k + 2 ^ k ≤ 2 ^ w
+block_fits w k a less small =
+    let more = two-pow-pos k in
+    let split = power_split w k less in
+    let below : a / 2 ^ k < 2 ^ (w - k) =
+      (div-lt_iff_lt-mul more).1 (subst (λ n. a < n) split small) in
+    omega only (mul-le-mul_right (2 ^ k) below, split)
+
+less_one : (times size : ℕ) → 0 < times → (times - 1) * size + size ≡ times * size
+less_one zero size more = absurd (omega only more)
+less_one (suc times) size more =
+    ap (λ n. n * size + size) {x = suc times - 1} {y = times} omega ∙ omega
+
+pub ones_shifted : (w p : ℕ) → p ≤ w → (2 ^ w - 1) / 2 ^ p ≡ 2 ^ (w - p) - 1
+ones_shifted w p less =
+    let more = two-pow-pos p in
+    let some = two-pow-pos (w - p) in
+    let split = power_split w p less in
+    let one_less = less_one (2 ^ (w - p)) (2 ^ p) some in
+    div-eq_of_lt-le (2 ^ p) (omega only (split, more, one_less)) (
+      omega only (split, more, some, one_less,
+        ap (λ n. n * 2 ^ p) {x = 2 ^ (w - p) - 1 + 1} {y = 2 ^ (w - p)} (omega only some)))
+
+pub without_low : (k a : ℕ) → a - bit_and a (2 ^ k - 1) ≡ a / 2 ^ k * 2 ^ k
+without_low k a = rw (bit_and-two-pow-sub-one k a) (omega only (div-add-mod' a (2 ^ k)))
+
+-- The larger of two blocks with one address in both has all of the smaller.
+pub coarser : (small large a : ℕ)
+    → small ≤ large
+    → (a / 2 ^ large * 2 ^ large ≤ a / 2 ^ small * 2 ^ small)
+      × (a / 2 ^ small * 2 ^ small + 2 ^ small ≤ a / 2 ^ large * 2 ^ large + 2 ^ large)
+coarser small large a less =
+    let more = two-pow-pos small in
+    let split = power_split large small less in
+    let times = 2 ^ (large - small) in
+    let q = a / 2 ^ large in
+    let is : q * 2 ^ large ≡ q * times * 2 ^ small =
+      ap (λ n. q * n) split ∙ sym (mul_assoc q times (2 ^ small)) in
+    let ends = block_ends large a in
+    let low : q * times ≤ a / 2 ^ small = (le-div_iff_mul-le more).1 (omega only (is, ends)) in
+    let high : a / 2 ^ small < q * times + times =
+      (div-lt_iff_lt-mul more).1 (omega only (is, ends, split)) in
+    (omega only (is, mul-le-mul_right (2 ^ small) low),
+      omega only (is, split, mul-le-mul_right (2 ^ small) high))
+
+-- A multiple of a size is one of each smaller size.
+pub multiple_of_less : (small large a : ℕ) → small ≤ large → a % 2 ^ large ≡ 0 → a % 2 ^ small ≡ 0
+multiple_of_less small large a less is =
+    let split = power_split large small less in
+    let times = 2 ^ (large - small) in
+    let q = a / 2 ^ large in
+    let whole : a ≡ q * times * 2 ^ small =
+      omega only (div-add-mod' a (2 ^ large), is)
+      ∙ ap (λ n. q * n) split
+      ∙ sym (mul_assoc q times (2 ^ small)) in
+    ap (λ n. n % 2 ^ small) whole ∙ mul-mod_left (q * times) (2 ^ small)
+
+pub at_start : (k a : ℕ) → a % 2 ^ k ≡ 0 → a / 2 ^ k * 2 ^ k ≡ a
+at_start k a is = omega only (div-add-mod' a (2 ^ k), is)
+
+pub is_start : (k a : ℕ) → a / 2 ^ k * 2 ^ k % 2 ^ k ≡ 0
+is_start k a = mul-mod_left (a / 2 ^ k) (2 ^ k)
+
+-- ---- Zeros at the end
+
+-- With `count` zeros at the end, no larger power divides the number.
+pub no_more_zeros :
+    (w a count k : ℕ) → TrailingZeros w a count → 0 < a → count < k → a % 2 ^ k ≡ 0 → ⊥
+no_more_zeros w a count k zeros more less is =
+    let odd = (zeros.below_one more).1 in
+    let next : a % 2 ^ (count + 1) ≡ 0 = multiple_of_less (count + 1) k a (omega only less) is in
+    let size = two-pow-pos count in
+    let q = a / 2 ^ (count + 1) in
+    let whole : a ≡ q * 2 * 2 ^ count =
+      omega only (div-add-mod' a (2 ^ (count + 1)), next, power_next count) in
+    let half : a / 2 ^ count ≡ q * 2 =
+      ap (λ n. n / 2 ^ count) whole ∙ mul-div_cancel (q * 2) size in
+    let even : a / 2 ^ count % 2 ≡ 0 = ap (λ n. n % 2) half ∙ mul-mod_left q 2 in
+    omega only (even, odd)
+
+pub zeros_at_most : (w a count : ℕ) → TrailingZeros w a count → count ≤ w
+zeros_at_most w zero count zeros = omega only (zeros.of_zero refl)
+zeros_at_most w (suc a) count zeros = omega only ((zeros.below_one omega).0)
+
+-- ---- Masks
+
+pub mask_zeros :
+    (w n mask count : ℕ) → IsMaskOf w mask n → TrailingZeros w mask count → n ≡ w - count
+mask_zeros w zero mask count (_, is) zeros =
+    omega only (zeros.of_zero (omega only (is, ap (λ n. 2 ^ n) {x = w - 0} {y = w} omega)))
+mask_zeros w (suc n) mask count (less, is) zeros =
+    let k = w - suc n in
+    let split = power_split w (suc n) less in
+    let sized : 2 ^ suc n ≡ 2 ^ n * 2 = pow-suc 2 n in
+    let more = two-pow-pos k in
+    let some = two-pow-pos n in
+    let ones = 2 ^ suc n - 1 in
+    let whole : mask ≡ ones * 2 ^ k =
+      omega only (is, split, less_one (2 ^ suc n) (2 ^ k) (omega only (sized, some))) in
+    let positive : 0 < mask = omega only (is, two-pow-lt-two-pow k w (omega only less)) in
+    let divides : mask % 2 ^ k ≡ 0 = ap (λ m. m % 2 ^ k) whole ∙ mul-mod_left ones (2 ^ k) in
+    let odd : mask / 2 ^ k % 2 ≡ 1 =
+      ap (λ m. m / 2 ^ k % 2) whole
+      ∙ ap (λ m. m % 2) (mul-div_cancel ones more)
+      ∙ omega only (sized, some) in
+    let mine : TrailingZeros w mask k = record {
+      of_zero = λ never. absurd (omega only (never, positive));
+      zeros = divides;
+      below_one = λ _. (omega only less, odd);
+    } in
+    let cases : (k < count) ⊎ ((count < k) ⊎ (count ≡ k)) = omega in
+    elim cases [
+      | inl it ↦ absurd (no_more_zeros w mask k count mine positive it zeros.zeros)
+      | inr (inl it) ↦ absurd (no_more_zeros w mask count k zeros positive it divides)
+      | inr (inr it) ↦ omega only (it, less)
+    ]
+
+pub mask_is : (w n : ℕ) → 2 ^ w - 1 - (2 ^ (w - n) - 1) ≡ 2 ^ w - 2 ^ (w - n)
+mask_is w n = omega only (two-pow-pos (w - n))
+
+-- ---- The largest block that begins at `start` and ends by `end`
+
+pub fits_is : (w end start p : ℕ)
+    → start % 2 ^ (w - p) ≡ 0
+    → start + 2 ^ (w - p) ≤ end + 1
+    → fits w end start p ≡ true
+fits_is w end start p even room = grind only (even, room)
+
+pub fits_says : (w end start p : ℕ)
+    → fits w end start p ≡ true
+    → (start % 2 ^ (w - p) ≡ 0) × (start + 2 ^ (w - p) ≤ end + 1)
+fits_says w end start p is = (grind only is, grind only is)
+
+not_true : (b : Bool) → (b ≡ true → ⊥) → b ≡ false
+not_true true never = absurd (never refl)
+not_true false _ = refl
+
+pub shortest_is : (w end start more from p : ℕ)
+    → from + more ≡ w
+    → from ≤ p
+    → p ≤ w
+    → fits w end start p ≡ true
+    → ((m : ℕ) → from ≤ m → m < p → fits w end start m ≡ true → ⊥)
+    → shortest_from w end start more from ≡ p
+shortest_is w end start zero from p sum low high fit least = omega only (sum, low, high)
+shortest_is w end start (suc more) from p sum low high fit least =
+    let cases : (from ≡ p) ⊎ (from < p) = omega only low in
+    elim cases [
+      | inl same ↦ rw (subst (λ n. fits w end start n ≡ true) (sym same) fit) same
+      | inr less ↦
+          let not_here = not_true (fits w end start from) (least from (omega only low) less) in
+          rw not_here (
+            shortest_is w end start more (from + 1) p (omega only sum) (omega only less) high fit
+              λ m above. least m (omega only above))
+    ]
+
+-- What the result is, if there is room for one address.
+pub shortest_fits : (w end start more from : ℕ)
+    → from + more ≡ w
+    → start ≤ end
+    → let p = shortest_from w end start more from in
+      from ≤ p
+      × p ≤ w
+      × (fits w end start p ≡ true)
+      × ((m : ℕ) → from ≤ m → m < p → fits w end start m ≡ true → ⊥)
+shortest_fits w end start zero from sum room =
+    let none : w - from ≡ 0 = omega only sum in
+    (omega, omega only sum,
+      fits_is w end start from (ap (λ k. start % 2 ^ k) none ∙ mod-one start)
+        (subst (λ k. start + 2 ^ k ≤ end + 1) (sym none) (omega only room)),
+      λ m low high _. omega only (low, high))
+shortest_fits w end start (suc more) from sum room =
+    by_case (fits w end start from) refl
+      (shortest_fits w end start more (from + 1) (omega only sum) room)
+  where
+    Good : (p from : ℕ) → Type 0
+    Good p from =
+        from ≤ p
+        × p ≤ w
+        × (fits w end start p ≡ true)
+        × ((m : ℕ) → from ≤ m → m < p → fits w end start m ≡ true → ⊥)
+
+    by_case : (b : Bool)
+        → fits w end start from ≡ b
+        → Good (shortest_from w end start more (from + 1)) (from + 1)
+        → Good (cond b from (shortest_from w end start more (from + 1))) from
+    by_case true is _ = (omega, omega only sum, is, λ m low high _. omega only (low, high))
+    by_case false is (low, high, fit, least) = (omega only low, high, fit,
+        λ m above below fit_m.
+          let cases : (m ≡ from) ⊎ (from + 1 ≤ m) = omega only above in
+          elim cases [
+            | inl same ↦ grind only (subst (λ n. fits w end start n ≡ true) same fit_m, is)
+            | inr next ↦ least m next below fit_m
+          ])
+
+some_start :
+    (w start trailing k : ℕ) → TrailingZeros w start trailing → trailing < w - k → 0 < start
+some_start w zero trailing k zeros less = absurd (omega only (zeros.of_zero refl, less))
+some_start w (suc _) trailing k _ _ = omega
+
+-- The two zero counts give the length.
+pub length_by_zeros : (w start end from by_room by_start trailing leading p : ℕ)
+    → start ≤ end
+    → end < 2 ^ w
+    → from ≤ w
+    → TrailingZeros w start trailing
+    → by_start ≡ w - trailing
+    → ((end - start + 1 ≡ 2 ^ w) × (by_room ≡ 0))
+      ⊎ ((end - start + 1 < 2 ^ w)
+          × LeadingZeros w (end - start + 1) leading
+          × (by_room ≡ leading + 1))
+    → from ≤ p
+    → by_room ≤ p
+    → by_start ≤ p
+    → (p ≡ from) ⊎ ((p ≡ by_room) ⊎ (p ≡ by_start))
+    → shortest_from w end start (w - from) from ≡ p
+length_by_zeros w start end from by_room by_start trailing leading p room small from_fits zeros
+      start_is room_is above_from above_room above_start is =
+    let count = end - start + 1 in
+    let few = zeros_at_most w start trailing zeros in
+    let cased : (k : ℕ) × (2 ^ k ≤ count) × (count < 2 ^ (k + 1)) × (by_room + k ≡ w) =
+      elim room_is [
+        | inl (all, none) ↦
+            (w, omega only all, omega only (all, power_next w, two-pow-pos w), omega only none)
+        | inr (_, lead, one_more) ↦
+            let more : 0 < count = omega in
+            let sum = lead.above_one more in
+            (log2 count, log2_self-le count more,
+              subst (λ n. count < 2 ^ n) {y = log2 count + 1} omega (lt-log2_self count),
+              omega only (sum, one_more))
+      ] in
+    let (k, low, high, sum) = cased in
+    let short : p ≤ w = elim is [
+      | inl it ↦ omega only (it, from_fits)
+      | inr (inl it) ↦ omega only (it, sum)
+      | inr (inr it) ↦ omega only (it, start_is)
+    ] in
+    let even : start % 2 ^ (w - p) ≡ 0 =
+      multiple_of_less (w - p) trailing start (omega only (above_start, start_is)) zeros.zeros in
+    let holds : 2 ^ (w - p) ≤ count =
+      omega only (two-pow-le-two-pow (w - p) k (omega only (above_room, sum)), low) in
+    shortest_is w end start (w - from) from p (omega only from_fits) above_from short
+      (fits_is w end start p even (omega only (holds, room)))
+      λ m above below fit.
+        let (even_m, room_m) = fits_says w end start m fit in
+        elim is [
+          | inl it ↦ omega only (it, above, below)
+          | inr (inl it) ↦
+              let large = two-pow-le-two-pow (k + 1) (w - m) (omega only (it, below, sum)) in
+              omega only (large, high, room_m, room)
+          | inr (inr it) ↦
+              let less : trailing < w - m = omega only (it, below, start_is) in
+              let positive : 0 < start = some_start w start trailing m zeros less in
+              no_more_zeros w start trailing (w - m) zeros positive less even_m
+        ]
+
+pub one_length : (w mask n m : ℕ) → IsMaskOf w mask n → IsMaskOf w mask m → n ≡ m
+one_length w mask n m (n_low, n_is) (m_low, m_is) =
+    let a = two-pow-le-two-pow (w - n) w omega in
+    let b = two-pow-le-two-pow (w - m) w omega in
+    let same : 2 ^ (w - n) ≡ 2 ^ (w - m) = omega only (n_is, m_is, a, b) in
+    let cases : (n ≡ m) ⊎ ((n < m) ⊎ (m < n)) = omega in
+    elim cases [
+      | inl it ↦ it
+      | inr (inl less) ↦
+          absurd (omega only (same, two-pow-lt-two-pow (w - m) (w - n) (omega only (less, m_low))))
+      | inr (inr more) ↦
+          absurd (omega only (same, two-pow-lt-two-pow (w - n) (w - m) (omega only (more, n_low))))
+    ]

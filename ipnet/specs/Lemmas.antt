@@ -1,0 +1,54 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- For callers: what `Display` writes is read as the same network again.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Numbers.Decimal use few_digits, is_numeral
+from Rattle.core.specs.Numbers.Decimal use AreDigits, digits_within, of_natural, value_after
+from Rattle.ipnet.specs.Nets use Net, width
+from Rattle.ipnet.specs.Text use
+    IsLength, IsNet, IsNetV4, IsNetV6, ReadsAfter, net_text, net_v4_text, net_v6_text
+from Rattle.std.specs.System.Lemmas.Net use ipv6_is_read
+from Rattle.std.specs.System.Net use ipv4_text, ipv6_text
+from native.List use length, lengths
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+reads_numeral : (earlier : ℕ) (digits : List ℕ) (n : ℕ)
+    → AreDigits digits
+    → value_after earlier digits ≡ n
+    → ReadsAfter earlier digits n
+reads_numeral earlier [] n _ is = sym is
+reads_numeral earlier (byte ∷ rest) n (digit, more) is =
+    (digit.0, digit.1, reads_numeral (earlier * 10 + (byte - 48)) rest n more is)
+
+two_digits : (n : ℕ) → n ≤ 32 → length (of_natural n) ≤ 2
+two_digits n low =
+    let sized : length (digits_within 1 n) ≤ 2 = grind lengths in
+    omega only (sized, ap length (few_digits 1 n (omega only low)))
+
+three_digits : (n : ℕ) → n ≤ 128 → length (of_natural n) ≤ 3
+three_digits n low =
+    let sized : length (digits_within 2 n) ≤ 3 = grind lengths in
+    omega only (sized, ap length (few_digits 2 n (omega only low)))
+
+length_is_read : (places most n : ℕ)
+    → n ≤ most
+    → length (of_natural n) ≤ places
+    → IsLength places most (of_natural n) n
+length_is_read places most n low few =
+    let (some_digits, digits, is) = is_numeral n in
+    (some_digits, few, reads_numeral 0 (of_natural n) n digits is, low)
+
+pub net_v4_is_read :
+    (net : Net) → net.addr < 2 ^ 32 → net.prefix_len ≤ 32 → IsNetV4 (net_v4_text net) net
+net_v4_is_read net small low = (ipv4_text net.addr, of_natural net.prefix_len, refl, (small, refl),
+    length_is_read 2 32 net.prefix_len low (two_digits net.prefix_len low))
+
+pub net_v6_is_read :
+    (net : Net) → net.addr < 2 ^ 128 → net.prefix_len ≤ 128 → IsNetV6 (net_v6_text net) net
+net_v6_is_read net small low = (ipv6_text net.addr, of_natural net.prefix_len, refl,
+    ipv6_is_read net.addr small,
+    length_is_read 3 128 net.prefix_len low (three_digits net.prefix_len low))

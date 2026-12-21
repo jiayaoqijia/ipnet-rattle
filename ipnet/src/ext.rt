@@ -1,0 +1,186 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Arithmetic on addresses.
+
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+/// Adds a number to an address, and stops at the last address.
+pub trait IpAdd<RHS = Self> {
+    type Output;
+
+    ghost adds: { Self → RHS → Self-Output → Type 0 };
+
+    fn saturating_add(self, rhs: RHS) -> Self::Output
+        ensures { adds self rhs result };
+}
+
+/// Subtracts a number or an address from an address, and stops at 0.
+pub trait IpSub<RHS = Self> {
+    type Output;
+
+    ghost subtracts: { Self → RHS → Self-Output → Type 0 };
+
+    fn saturating_sub(self, rhs: RHS) -> Self::Output
+        ensures { subtracts self rhs result };
+}
+
+/// The bits that are set in both.
+pub trait IpBitAnd<RHS = Self> {
+    type Output;
+
+    ghost ands: { Self → RHS → Self-Output → Type 0 };
+
+    fn bitand(self, rhs: RHS) -> Self::Output
+        ensures { ands self rhs result };
+}
+
+/// The bits that are set in one or both.
+pub trait IpBitOr<RHS = Self> {
+    type Output;
+
+    ghost ors: { Self → RHS → Self-Output → Type 0 };
+
+    fn bitor(self, rhs: RHS) -> Self::Output
+        ensures { ors self rhs result };
+}
+
+impl IpAdd<u32> for Ipv4Addr {
+    type Output = Ipv4Addr;
+
+    ghost adds = { λ ip n result. result ≡ min (ip + n) (2 ^ 32 - 1) };
+
+    fn saturating_add(self, rhs: u32) -> Ipv4Addr {
+        Ipv4Addr::from_bits(self.to_bits().saturating_add(rhs))
+    }
+}
+
+impl IpAdd<u128> for Ipv6Addr {
+    type Output = Ipv6Addr;
+
+    ghost adds = { λ ip n result. result ≡ min (ip + n) (2 ^ 128 - 1) };
+
+    fn saturating_add(self, rhs: u128) -> Ipv6Addr {
+        Ipv6Addr::from_bits(self.to_bits().saturating_add(rhs))
+    }
+}
+
+impl IpSub<Ipv4Addr> for Ipv4Addr {
+    type Output = u32;
+
+    ghost subtracts = { λ ip other result. result ≡ ip - other };
+
+    fn saturating_sub(self, rhs: Ipv4Addr) -> u32 {
+        self.to_bits().saturating_sub(rhs.to_bits())
+    }
+}
+
+impl IpSub<u32> for Ipv4Addr {
+    type Output = Ipv4Addr;
+
+    ghost subtracts = { λ ip n result. result ≡ ip - n };
+
+    fn saturating_sub(self, rhs: u32) -> Ipv4Addr {
+        Ipv4Addr::from_bits(self.to_bits().saturating_sub(rhs))
+    }
+}
+
+impl IpSub<Ipv6Addr> for Ipv6Addr {
+    type Output = u128;
+
+    ghost subtracts = { λ ip other result. result ≡ ip - other };
+
+    fn saturating_sub(self, rhs: Ipv6Addr) -> u128 {
+        self.to_bits().saturating_sub(rhs.to_bits())
+    }
+}
+
+impl IpSub<u128> for Ipv6Addr {
+    type Output = Ipv6Addr;
+
+    ghost subtracts = { λ ip n result. result ≡ ip - n };
+
+    fn saturating_sub(self, rhs: u128) -> Ipv6Addr {
+        Ipv6Addr::from_bits(self.to_bits().saturating_sub(rhs))
+    }
+}
+
+impl IpBitAnd<Ipv4Addr> for Ipv4Addr {
+    type Output = Ipv4Addr;
+
+    ghost ands = { λ a b result. result ≡ bit_and a b };
+
+    fn bitand(self, rhs: Ipv4Addr) -> Ipv4Addr {
+        Ipv4Addr::from_bits(self.to_bits() & rhs.to_bits())
+    }
+}
+
+impl IpBitAnd<u32> for Ipv4Addr {
+    type Output = Ipv4Addr;
+
+    ghost ands = { λ a b result. result ≡ bit_and a b };
+
+    fn bitand(self, rhs: u32) -> Ipv4Addr {
+        Ipv4Addr::from_bits(self.to_bits() & rhs)
+    }
+}
+
+impl IpBitAnd<Ipv6Addr> for Ipv6Addr {
+    type Output = Ipv6Addr;
+
+    ghost ands = { λ a b result. result ≡ bit_and a b };
+
+    fn bitand(self, rhs: Ipv6Addr) -> Ipv6Addr {
+        Ipv6Addr::from_bits(self.to_bits() & rhs.to_bits())
+    }
+}
+
+impl IpBitAnd<u128> for Ipv6Addr {
+    type Output = Ipv6Addr;
+
+    ghost ands = { λ a b result. result ≡ bit_and a b };
+
+    fn bitand(self, rhs: u128) -> Ipv6Addr {
+        Ipv6Addr::from_bits(self.to_bits() & rhs)
+    }
+}
+
+impl IpBitOr<Ipv4Addr> for Ipv4Addr {
+    type Output = Ipv4Addr;
+
+    ghost ors = { λ a b result. result ≡ bit_or a b };
+
+    fn bitor(self, rhs: Ipv4Addr) -> Ipv4Addr {
+        Ipv4Addr::from_bits(self.to_bits() | rhs.to_bits())
+    }
+}
+
+impl IpBitOr<u32> for Ipv4Addr {
+    type Output = Ipv4Addr;
+
+    ghost ors = { λ a b result. result ≡ bit_or a b };
+
+    fn bitor(self, rhs: u32) -> Ipv4Addr {
+        Ipv4Addr::from_bits(self.to_bits() | rhs)
+    }
+}
+
+impl IpBitOr<Ipv6Addr> for Ipv6Addr {
+    type Output = Ipv6Addr;
+
+    ghost ors = { λ a b result. result ≡ bit_or a b };
+
+    fn bitor(self, rhs: Ipv6Addr) -> Ipv6Addr {
+        Ipv6Addr::from_bits(self.to_bits() | rhs.to_bits())
+    }
+}
+
+impl IpBitOr<u128> for Ipv6Addr {
+    type Output = Ipv6Addr;
+
+    ghost ors = { λ a b result. result ≡ bit_or a b };
+
+    fn bitor(self, rhs: u128) -> Ipv6Addr {
+        Ipv6Addr::from_bits(self.to_bits() | rhs)
+    }
+}

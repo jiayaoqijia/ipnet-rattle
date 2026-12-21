@@ -1,0 +1,126 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The definitions of `Nets` and `Lists` for either version, with IPv4 on the left. Then what one call of an
+-- iterator does to the list of what it has left, and what the private functions of `aggregate` compute.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Traits.Iterator use Lifted, Steps, YieldsFirst, YieldsLast
+from Rattle.core.specs.Traits.Iterator.Ending use Remaining
+from Rattle.ipnet.specs.Lists use Cut, Span, addresses, cover, hosts_v4, hosts_v6, subnets
+from Rattle.ipnet.specs.Nets use IsMaskOf, Net, either, supernet, width
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use leb, ltb
+from native.List use length, lengths
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ◌≡◌
+
+-- ---- The parts of each enum, which its derived comparisons go by
+
+abbrev pub versions : {A : Type 0} → A ⊎ A → (A × Unit {0}) ⊎ ((A × Unit {0}) ⊎ ⊥)
+versions (inl it) = inl (it, tt)
+versions (inr it) = inr (inl (it, tt))
+
+abbrev pub net-IpNet-fields : Net ⊎ Net → (Net × Unit {0}) ⊎ ((Net × Unit {0}) ⊎ ⊥)
+net-IpNet-fields = versions
+
+abbrev pub range-IpAddrRange-fields : Span ⊎ Span → (Span × Unit {0}) ⊎ ((Span × Unit {0}) ⊎ ⊥)
+range-IpAddrRange-fields = versions
+
+abbrev pub subnets-IpSubnets-fields : Cut ⊎ Cut → (Cut × Unit {0}) ⊎ ((Cut × Unit {0}) ⊎ ⊥)
+subnets-IpSubnets-fields = versions
+
+-- ---- Either version
+
+abbrev pub mapped : {A B : Type 0} → (A → B) → Option A → Option B
+mapped f none = none
+mapped f (some x) = some (f x)
+
+abbrev pub with_len : (ip : ℕ ⊎ ℕ) (prefix_len : ℕ) → Net ⊎ Net
+with_len (inl ip) prefix_len = inl (record { addr = ip; prefix_len = prefix_len })
+with_len (inr ip) prefix_len = inr (record { addr = ip; prefix_len = prefix_len })
+
+abbrev pub CheckedEither :
+    {E : Type 0} (ip : ℕ ⊎ ℕ) (prefix_len : ℕ) → Result (Net ⊎ Net) E → Type 0
+CheckedEither ip prefix_len (Ok net) = prefix_len ≤ width ip × (net ≡ with_len ip prefix_len)
+CheckedEither ip prefix_len (Err _) = width ip < prefix_len
+
+abbrev pub IsEitherMaskOf : (mask : ℕ ⊎ ℕ) (prefix_len : ℕ) → Type 0
+IsEitherMaskOf (inl mask) prefix_len = IsMaskOf 32 mask prefix_len
+IsEitherMaskOf (inr mask) prefix_len = IsMaskOf 128 mask prefix_len
+
+abbrev pub supernet_either : Net ⊎ Net → Option (Net ⊎ Net)
+supernet_either (inl net) = mapped inl (supernet 32 net)
+supernet_either (inr net) = mapped inr (supernet 128 net)
+
+abbrev pub addresses_either : Span ⊎ Span → List (ℕ ⊎ ℕ)
+addresses_either (inl span) = map inl (addresses span)
+addresses_either (inr span) = map inr (addresses span)
+
+abbrev pub hosts : Net ⊎ Net → List (ℕ ⊎ ℕ)
+hosts (inl net) = map inl (hosts_v4 net)
+hosts (inr net) = map inr (hosts_v6 net)
+
+abbrev pub cover_either : Cut ⊎ Cut → List (Net ⊎ Net)
+cover_either (inl cut) = map inl (cover 32 cut)
+cover_either (inr cut) = map inr (cover 128 cut)
+
+abbrev pub subnets_either : Net ⊎ Net → (prefix_len : ℕ) → List (Net ⊎ Net)
+subnets_either (inl net) prefix_len = map inl (subnets 32 net prefix_len)
+subnets_either (inr net) prefix_len = map inr (subnets 128 net prefix_len)
+
+-- ---- The ends of a list
+
+abbrev pub first : {A : Type 0} → List A → Option A
+first [] = none
+first (x ∷ _) = some x
+
+abbrev pub final : {A : Type 0} → List A → Option A
+final [] = none
+final [ x ] = some x
+final (_ ∷ y ∷ rest) = final (y ∷ rest)
+
+-- ---- One call of `next` or `next_back`: it takes the first or the last of what is left
+
+mod _ {S A : Type 0} (left : S → List A) where
+  abbrev pub TakesFirst : Steps {0} S A
+  TakesFirst before it after = YieldsFirst (left before) it (left after)
+
+  abbrev pub TakesLast : Steps {0} S A
+  TakesLast before it after = YieldsLast (left before) it (left after)
+
+  -- So a loop over them ends.
+  abbrev pub ends_first {ℓ} : Remaining (Lifted {ℓ} TakesFirst)
+  ends_first = record {
+    at_most = λ it. length (left it);
+    shrinks = λ before x after step _. let it = ap length step.lower in grind (lengths, it);
+  }
+
+  abbrev pub ends_last {ℓ} : Remaining (Lifted {ℓ} TakesLast)
+  ends_last = record {
+    at_most = λ it. length (left it);
+    shrinks = λ before x after step _. let it = ap length step.lower in grind (lengths, it);
+  }
+
+-- ---- Aggregation
+
+abbrev pub later : (a b : ℕ) → ℕ
+later a b = cond (ltb a b) b a
+
+abbrev pub between : (w start end : ℕ) → List Net
+between w start end = cover w (record { start = start; end = end; min_prefix_len = 0 })
+
+-- Pairs of a first and a last address, in the order of the first ones. `start` and `end` are the pair before,
+-- which grows as long as the next one touches it.
+abbrev pub join_from : (w start end : ℕ) → List (ℕ × ℕ) → List Net
+join_from w start end [] = between w start end
+join_from w start end (span ∷ rest) =
+    cond (leb span.0 (end + 1)) (join_from w start (later end span.1) rest)
+      (between w start end ++ join_from w span.0 span.1 rest)
+
+abbrev pub join : (w : ℕ) → List (ℕ × ℕ) → List Net
+join w [] = []
+join w (span ∷ rest) = join_from w span.0 span.1 rest

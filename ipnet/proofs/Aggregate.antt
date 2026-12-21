@@ -1,0 +1,114 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of `aggregate` for networks of either version.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Aggregate ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.ipnet.crate.needs use
+    aggregate-impl-IpNet-aggregate-left-preserved-goal, aggregate-impl-IpNet-aggregate-returns-goal,
+    aggregate-impl-IpNet-aggregate-right-init-goal,
+    aggregate-impl-IpNet-aggregate-right-preserved-goal,
+    aggregate-impl-IpNet-aggregate-split-preserved-goal
+from Rattle.ipnet.specs.Lists use IsAggregate, v4s, v6s
+from Rattle.ipnet.specs.Nets use Net
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub aggregate-impl-IpNet-aggregate-split-preserved {𝓁} :
+    aggregate-impl-IpNet-aggregate-split-preserved-goal {𝓁}
+aggregate-impl-IpNet-aggregate-split-preserved known =
+    let was = known.split in
+    let net = known.in-Some.field-0.now in
+    let left = known.borrow-next.new in
+    let step : was.split-iterator ≡ net ∷ left =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    elim known.match-net.branch [
+      | inl way ↦
+          let all : was.split-iterator ≡ inl way.in-V4.field-0 ∷ left =
+            step ∙ ap (λ it. it ∷ left) way.in-V4.is in
+          (ap (λ it. it ++ v4s left) (way.v4s-is ∙ way.push.ensures.value)
+              ∙ append_assoc was.v4s [ way.in-V4.field-0 ] (v4s left)
+              ∙ ap (λ it. was.v4s ++ v4s it) (sym all)
+              ∙ was.invariant.0,
+            ap (λ it. it ++ v6s left) way.v6s-is
+              ∙ ap (λ it. was.v6s ++ v6s it) (sym all)
+              ∙ was.invariant.1)
+      | inr way ↦
+          let all : was.split-iterator ≡ inr way.in-V6.field-0 ∷ left =
+            step ∙ ap (λ it. it ∷ left) way.in-V6.is in
+          (ap (λ it. it ++ v4s left) way.v4s-is
+              ∙ ap (λ it. was.v4s ++ v4s it) (sym all)
+              ∙ was.invariant.0,
+            ap (λ it. it ++ v6s left) (way.v6s-is ∙ way.push-in-V6.ensures.value)
+              ∙ append_assoc was.v6s [ way.in-V6.field-0 ] (v6s left)
+              ∙ ap (λ it. was.v6s ++ v6s it) (sym all)
+              ∙ was.invariant.1)
+    ]
+
+pub aggregate-impl-IpNet-aggregate-left-preserved {𝓁} :
+    aggregate-impl-IpNet-aggregate-left-preserved-goal {𝓁}
+aggregate-impl-IpNet-aggregate-left-preserved known =
+    let was = known.left in
+    let net = known.in-Some-next.field-0.now in
+    let rest : List (Net ⊎ Net) = map inl known.borrow-next-2.new in
+    let step : was.left-iterator ≡ net ∷ known.borrow-next-2.new =
+      grind only (known.next-2.ensures.value, known.in-Some-next.is) in
+    ap (λ it. it ++ rest) known.push-2.ensures.value
+    ∙ append_assoc was.result [ inl net ] rest
+    ∙ ap (λ it. was.result ++ map inl it) (sym step)
+    ∙ was.invariant
+
+pub aggregate-impl-IpNet-aggregate-right-init {𝓁} :
+    aggregate-impl-IpNet-aggregate-right-init-goal {𝓁}
+aggregate-impl-IpNet-aggregate-right-init known =
+    let was = known.left in
+    let none_left : was.left-iterator ≡ [] =
+      grind only (known.next-2.ensures.value, known.in-None-next.is) in
+    let done : was.result ≡ map inl known.aggregate-v4s.result =
+      sym (append-nil was.result)
+      ∙ ap (λ it. was.result ++ map inl it) (sym none_left)
+      ∙ was.invariant in
+    ap (λ it. it ++ map inr known.into_iter-3.result) done
+    ∙ ap (λ it. map inl known.aggregate-v4s.result ++ map inr it)
+        (grind only known.into_iter-3.ensures.value)
+
+pub aggregate-impl-IpNet-aggregate-right-preserved {𝓁} :
+    aggregate-impl-IpNet-aggregate-right-preserved-goal {𝓁}
+aggregate-impl-IpNet-aggregate-right-preserved known =
+    let was = known.right in
+    let net = known.in-Some-next-2.field-0.now in
+    let rest : List (Net ⊎ Net) = map inr known.borrow-next-3.new in
+    let step : was.right-iterator ≡ net ∷ known.borrow-next-3.new =
+      grind only (known.next-3.ensures.value, known.in-Some-next-2.is) in
+    ap (λ it. it ++ rest) known.push-3.ensures.value
+    ∙ append_assoc was.result [ inr net ] rest
+    ∙ ap (λ it. was.result ++ map inr it) (sym step)
+    ∙ was.invariant
+
+pub aggregate-impl-IpNet-aggregate-returns {𝓁} : aggregate-impl-IpNet-aggregate-returns-goal {𝓁}
+aggregate-impl-IpNet-aggregate-returns known =
+    let split = known.split in
+    let was = known.right in
+    let no_more : split.split-iterator ≡ [] =
+      grind only (known.next.ensures.value, known.in-None.is) in
+    let one : split.v4s ≡ v4s known.args.networks.now =
+      sym (append-nil split.v4s)
+      ∙ ap (λ it. split.v4s ++ v4s it) (sym no_more)
+      ∙ split.invariant.0 in
+    let two : split.v6s ≡ v6s known.args.networks.now =
+      sym (append-nil split.v6s)
+      ∙ ap (λ it. split.v6s ++ v6s it) (sym no_more)
+      ∙ split.invariant.1 in
+    let none_left : was.right-iterator ≡ [] =
+      grind only (known.next-3.ensures.value, known.in-None-next-2.is) in
+    (known.aggregate-v4s.result, known.aggregate-v6s.result,
+      subst (λ it. IsAggregate 32 it known.aggregate-v4s.result) one
+        known.aggregate-v4s.ensures.value,
+      subst (λ it. IsAggregate 128 it known.aggregate-v6s.result) two
+        known.aggregate-v6s.ensures.value,
+      sym (append-nil was.result)
+        ∙ ap (λ it. was.result ++ map inr it) (sym none_left)
+        ∙ was.invariant)

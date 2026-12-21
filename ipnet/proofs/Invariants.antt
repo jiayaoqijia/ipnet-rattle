@@ -1,0 +1,88 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What stays true in each loop.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.ipnet.crate.given use
+    aggregate-impl-IpNet-aggregate-given, aggregate-impl-Ipv4Net-aggregate-given,
+    aggregate-impl-Ipv6Net-aggregate-given, aggregate-ipv4_cover-given, aggregate-ipv4_join-given,
+    aggregate-ipv6_cover-given, aggregate-ipv6_join-given, text-length-given
+from Rattle.ipnet.crate.proofs.Joining use spans_of
+from Rattle.ipnet.specs use ReadsAfter, cover, join, join_from, v4s, v6s
+from native.List use drop, length
+from std.List use [], map, ◌++◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Path use ◌≡◌
+
+abbrev pub text-length {𝓁} : text-length-given {𝓁, _}
+text-length = record {
+  -- The digits so far make `value`.
+  digits = λ now.
+      now.i ≤ length now.digits.now
+      × now.value < 10 ^ now.i
+      × ((n : ℕ)
+          → ReadsAfter 0 now.digits.now n ↔ ReadsAfter now.value (drop now.i now.digits.now) n);
+  digits-measure = λ now. length now.digits - now.i;
+}
+
+abbrev pub aggregate-ipv4_cover {𝓁} : aggregate-ipv4_cover-given {𝓁, _}
+aggregate-ipv4_cover = record {
+  cover = λ now.
+      now.nets.old ++ cover 32 now.left
+      ≡ now.args.nets.old
+        ++ cover 32 (record { start = now.start; end = now.end; min_prefix_len = 0 });
+  cover-measure = λ now. length (cover 32 now.left);
+}
+
+abbrev pub aggregate-ipv4_join {𝓁} : aggregate-ipv4_join-given {𝓁, _}
+aggregate-ipv4_join = record {
+  -- What is done, and then what the rest will give, is the whole.
+  join = λ now.
+      1 ≤ now.i
+      × now.i ≤ length now.spans.now
+      × (now.nets ++ join_from 32 now.start now.end (drop now.i now.spans.now)
+          ≡ join 32 now.spans.now);
+  join-measure = λ now. length now.spans - now.i;
+}
+
+abbrev pub aggregate-impl-Ipv4Net-aggregate {𝓁} : aggregate-impl-Ipv4Net-aggregate-given {𝓁, _}
+aggregate-impl-Ipv4Net-aggregate = record {
+  loop-net = λ now. now.spans ++ spans_of 32 now.net-iterator ≡ spans_of 32 now.networks.now;
+}
+
+abbrev pub aggregate-ipv6_cover {𝓁} : aggregate-ipv6_cover-given {𝓁, _}
+aggregate-ipv6_cover = record {
+  cover = λ now.
+      now.nets.old ++ cover 128 now.left
+      ≡ now.args.nets.old
+        ++ cover 128 (record { start = now.start; end = now.end; min_prefix_len = 0 });
+  cover-measure = λ now. length (cover 128 now.left);
+}
+
+abbrev pub aggregate-ipv6_join {𝓁} : aggregate-ipv6_join-given {𝓁, _}
+aggregate-ipv6_join = record {
+  -- What is done, and then what the rest will give, is the whole.
+  join = λ now.
+      1 ≤ now.i
+      × now.i ≤ length now.spans.now
+      × (now.nets ++ join_from 128 now.start now.end (drop now.i now.spans.now)
+          ≡ join 128 now.spans.now);
+  join-measure = λ now. length now.spans - now.i;
+}
+
+abbrev pub aggregate-impl-Ipv6Net-aggregate {𝓁} : aggregate-impl-Ipv6Net-aggregate-given {𝓁, _}
+aggregate-impl-Ipv6Net-aggregate = record {
+  loop-net = λ now. now.spans ++ spans_of 128 now.net-iterator ≡ spans_of 128 now.networks.now;
+}
+
+abbrev pub aggregate-impl-IpNet-aggregate {𝓁} : aggregate-impl-IpNet-aggregate-given {𝓁, _}
+aggregate-impl-IpNet-aggregate = record {
+  split = λ now.
+      (now.v4s ++ v4s now.split-iterator ≡ v4s now.networks.now)
+      × (now.v6s ++ v6s now.split-iterator ≡ v6s now.networks.now);
+  left = λ now. now.result ++ map inl now.left-iterator ≡ map inl now.v4s;
+  right = λ now. now.result ++ map inr now.right-iterator ≡ map inl now.v4s ++ map inr now.v6s;
+}

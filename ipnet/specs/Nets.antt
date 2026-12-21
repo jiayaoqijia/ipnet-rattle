@@ -1,0 +1,96 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Networks as plain arithmetic.
+--
+-- An address is a number below 2 ^ w, where w is 32 for IPv4 and 128 for IPv6. A network is an address with a
+-- prefix length, which is at most w. The addresses fall into blocks of 2 ^ (w - prefix length), one after the
+-- other from 0 on, and a network has the addresses of the block that its own address is in.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub record Net : Type 0 where
+  pub addr : ℕ
+  pub prefix_len : ℕ
+
+-- How many addresses the network has.
+abbrev pub size : (w : ℕ) → Net → ℕ
+size w net = 2 ^ (w - net.prefix_len)
+
+-- The first and the last of them.
+abbrev pub network : (w : ℕ) → Net → ℕ
+network w net = net.addr / size w net * size w net
+
+abbrev pub broadcast : (w : ℕ) → Net → ℕ
+broadcast w net = network w net + (size w net - 1)
+
+abbrev pub Has : (w : ℕ) → Net → (ip : ℕ) → Type 0
+Has w net ip = network w net ≤ ip × ip ≤ broadcast w net
+
+-- As many ones as the prefix is long, and then zeros. The host mask is the other way around.
+abbrev pub netmask : (w : ℕ) → Net → ℕ
+netmask w net = 2 ^ w - size w net
+
+abbrev pub hostmask : (w : ℕ) → Net → ℕ
+hostmask w net = size w net - 1
+
+abbrev pub trunc : (w : ℕ) → Net → Net
+trunc w net = record { addr = network w net; prefix_len = net.prefix_len }
+
+-- The network that is twice as large, unless the network is everything already.
+abbrev pub supernet : (w : ℕ) → Net → Option Net
+supernet w net =
+    cond (eqb net.prefix_len 0) none
+      (some (trunc w (record { addr = net.addr; prefix_len = net.prefix_len - 1 })))
+
+-- Two networks of the same length whose supernet is the same. So each is a sibling of itself.
+abbrev pub AreSiblings : (w : ℕ) → Net → Net → Type 0
+AreSiblings w a b = 0 < a.prefix_len × (a.prefix_len ≡ b.prefix_len) × (supernet w a ≡ supernet w b)
+
+-- Every address of `inner` is one of `outer`.
+abbrev pub Includes : (w : ℕ) (outer inner : Net) → Type 0
+Includes w outer inner = (ip : ℕ) → Has w inner ip → Has w outer ip
+
+-- What `new` gives. It fails just if the prefix length is too large.
+abbrev pub checked : {E : Type 0} (w addr prefix_len : ℕ) → Result Net E → Type 0
+checked w addr prefix_len (Ok net) =
+    prefix_len ≤ w × (net ≡ record { addr = addr; prefix_len = prefix_len })
+checked w addr prefix_len (Err _) = w < prefix_len
+
+-- A mask is that of a prefix length, and then the length is the result. No two lengths have the same mask.
+abbrev pub IsMaskOf : (w mask prefix_len : ℕ) → Type 0
+IsMaskOf w mask prefix_len = prefix_len ≤ w × (mask ≡ 2 ^ w - 2 ^ (w - prefix_len))
+
+-- ---- Either version, with IPv4 on the left
+
+abbrev pub HasEither : Net ⊎ Net → (ip : ℕ ⊎ ℕ) → Type 0
+HasEither (inl net) (inl ip) = Has 32 net ip
+HasEither (inr net) (inr ip) = Has 128 net ip
+HasEither _ _ = ⊥
+
+abbrev pub IncludesEither : (outer inner : Net ⊎ Net) → Type 0
+IncludesEither outer inner = (ip : ℕ ⊎ ℕ) → HasEither inner ip → HasEither outer ip
+
+abbrev pub AreSiblingsEither : Net ⊎ Net → Net ⊎ Net → Type 0
+AreSiblingsEither (inl a) (inl b) = AreSiblings 32 a b
+AreSiblingsEither (inr a) (inr b) = AreSiblings 128 a b
+AreSiblingsEither _ _ = ⊥
+
+-- For a function that gives an address, a length or a network of the same version.
+abbrev pub either : {A B : Type 0} (on : (w : ℕ) → A → B) → A ⊎ A → B ⊎ B
+either on (inl net) = inl (on 32 net)
+either on (inr net) = inr (on 128 net)
+
+abbrev pub prefix_len : Net ⊎ Net → ℕ
+prefix_len (inl net) = net.prefix_len
+prefix_len (inr net) = net.prefix_len
+
+abbrev pub width : {A : Type 0} → A ⊎ A → ℕ
+width (inl _) = 32
+width (inr _) = 128

@@ -1,0 +1,62 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The largest networks from one address to another, of either version.
+
+use crate::net::IpNet;
+use crate::subnets_v4::Ipv4Subnets;
+use crate::subnets_v6::Ipv6Subnets;
+use std::iter::FusedIterator;
+use std::marker::Model;
+
+/// `Ipv4Subnets` or `Ipv6Subnets`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum IpSubnets {
+    V4(Ipv4Subnets),
+    V6(Ipv6Subnets),
+}
+
+impl Model for IpSubnets {
+    ghost Value = { specs.Cut ⊎ specs.Cut };
+    ghost V4 = { λ subnets. inl subnets };
+    ghost V6 = { λ subnets. inr subnets };
+}
+
+impl From<Ipv4Subnets> for IpSubnets {
+    ghost from_gives = { λ subnets result. result ≡ inl subnets };
+
+    fn from(subnets: Ipv4Subnets) -> IpSubnets {
+        IpSubnets::V4(subnets)
+    }
+}
+
+impl From<Ipv6Subnets> for IpSubnets {
+    ghost from_gives = { λ subnets result. result ≡ inr subnets };
+
+    fn from(subnets: Ipv6Subnets) -> IpSubnets {
+        IpSubnets::V6(subnets)
+    }
+}
+
+impl Iterator for IpSubnets {
+    type Item = IpNet;
+
+    ghost next_gives = { specs.iter.Lifted (specs.TakesFirst specs.cover_either) };
+    ghost remaining = { specs.ends_first specs.cover_either };
+
+    #[inline]
+    fn next(&mut self) -> Option<IpNet> {
+        match self {
+            IpSubnets::V4(subnets) => match subnets.next() {
+                Some(net) => Some(IpNet::V4(net)),
+                None => None,
+            },
+            IpSubnets::V6(subnets) => match subnets.next() {
+                Some(net) => Some(IpNet::V6(net)),
+                None => None,
+            },
+        }
+    }
+}
+
+impl FusedIterator for IpSubnets {}

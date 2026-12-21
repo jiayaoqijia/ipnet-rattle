@@ -1,0 +1,144 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The addresses from one to another, of either version.
+
+use crate::range_v4::Ipv4AddrRange;
+use crate::range_v6::Ipv6AddrRange;
+use std::iter::FusedIterator;
+use std::marker::Model;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// A range of IPv4 or of IPv6 addresses.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum IpAddrRange {
+    V4(Ipv4AddrRange),
+    V6(Ipv6AddrRange),
+}
+
+impl Model for IpAddrRange {
+    ghost Value = { specs.Span ⊎ specs.Span };
+    ghost V4 = { λ range. inl range };
+    ghost V6 = { λ range. inr range };
+}
+
+#[inline]
+fn left(address: Option<Ipv4Addr>) -> Option<IpAddr>
+    ensures { result ≡ specs.mapped inl address }
+{
+    match address {
+        Some(address) => Some(IpAddr::V4(address)),
+        None => None,
+    }
+}
+
+#[inline]
+fn right(address: Option<Ipv6Addr>) -> Option<IpAddr>
+    ensures { result ≡ specs.mapped inr address }
+{
+    match address {
+        Some(address) => Some(IpAddr::V6(address)),
+        None => None,
+    }
+}
+
+impl IpAddrRange {
+    /// The least address, without going through the others.
+    pub fn min(self) -> Option<IpAddr>
+        ensures { result ≡ specs.first (specs.addresses_either self) }
+    {
+        match self {
+            IpAddrRange::V4(range) => left(range.min()),
+            IpAddrRange::V6(range) => right(range.min()),
+        }
+    }
+
+    /// The greatest address, without going through the others.
+    pub fn max(self) -> Option<IpAddr>
+        ensures { result ≡ specs.final (specs.addresses_either self) }
+    {
+        match self {
+            IpAddrRange::V4(range) => left(range.max()),
+            IpAddrRange::V6(range) => right(range.max()),
+        }
+    }
+}
+
+impl From<Ipv4AddrRange> for IpAddrRange {
+    ghost from_gives = { λ range result. result ≡ inl range };
+
+    fn from(range: Ipv4AddrRange) -> IpAddrRange {
+        IpAddrRange::V4(range)
+    }
+}
+
+impl From<Ipv6AddrRange> for IpAddrRange {
+    ghost from_gives = { λ range result. result ≡ inr range };
+
+    fn from(range: Ipv6AddrRange) -> IpAddrRange {
+        IpAddrRange::V6(range)
+    }
+}
+
+impl Iterator for IpAddrRange {
+    type Item = IpAddr;
+
+    ghost next_gives = { specs.iter.Lifted (specs.TakesFirst specs.addresses_either) };
+    ghost remaining = { specs.ends_first specs.addresses_either };
+
+    #[inline]
+    fn next(&mut self) -> Option<IpAddr> {
+        match self {
+            IpAddrRange::V4(range) => left(range.next()),
+            IpAddrRange::V6(range) => right(range.next()),
+        }
+    }
+
+    fn nth(&mut self, n: usize) -> Option<IpAddr> {
+        match self {
+            IpAddrRange::V4(range) => left(range.nth(n)),
+            IpAddrRange::V6(range) => right(range.nth(n)),
+        }
+    }
+
+    fn count(self) -> usize {
+        match self {
+            IpAddrRange::V4(range) => range.count(),
+            IpAddrRange::V6(range) => range.count(),
+        }
+    }
+
+    fn last(self) -> Option<IpAddr> {
+        self.max()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            IpAddrRange::V4(range) => range.size_hint(),
+            IpAddrRange::V6(range) => range.size_hint(),
+        }
+    }
+}
+
+impl DoubleEndedIterator for IpAddrRange {
+    ghost next_back_gives = { specs.iter.Lifted (specs.TakesLast specs.addresses_either) };
+    ghost remaining_back = { specs.ends_last specs.addresses_either };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<IpAddr> {
+        match self {
+            IpAddrRange::V4(range) => left(range.next_back()),
+            IpAddrRange::V6(range) => right(range.next_back()),
+        }
+    }
+
+    fn nth_back(&mut self, n: usize) -> Option<IpAddr> {
+        match self {
+            IpAddrRange::V4(range) => left(range.nth_back(n)),
+            IpAddrRange::V6(range) => right(range.nth_back(n)),
+        }
+    }
+}
+
+impl FusedIterator for IpAddrRange {}

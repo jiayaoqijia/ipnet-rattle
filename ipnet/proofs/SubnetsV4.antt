@@ -1,0 +1,169 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the subnets of IPv4.
+
+from RattleGenerated.Prelude use ThisTarget
+mod SubnetsV4 ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use LeadingZeros, TrailingZeros
+from Rattle.ipnet.crate.needs use
+    subnets_v4-impl-Iterator-for-Ipv4Subnets-next-hostmask_of-requires-goal,
+    subnets_v4-impl-Iterator-for-Ipv4Subnets-next-overflow_add-last-goal,
+    subnets_v4-impl-Iterator-for-Ipv4Subnets-next-returns-goal,
+    subnets_v4-impl-Iterator-for-Ipv4Subnets-next-with_len-requires-goal,
+    subnets_v4-next_prefix_len-returns-goal
+from Rattle.ipnet.crate.proofs.Lists use cover_step, largest_says
+from Rattle.ipnet.crate.proofs.Numbers use length_by_zeros
+from Rattle.ipnet.specs.Lists use Cut, cover, largest
+from Rattle.ipnet.specs.Nets use Net
+from native.Bits use two-pow-pos
+from std.List use ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub subnets_v4-next_prefix_len-returns {𝓁} : subnets_v4-next_prefix_len-returns-goal {𝓁}
+subnets_v4-next_prefix_len-returns known =
+    let start = known.args.start in
+    let end = known.args.end in
+    let min = known.args.min_prefix_len in
+    let p = known.if-least-min_prefix_len.value in
+    let by_room = known.if-end-eq4294967295.by_room in
+    let by_start = known.by_start.result in
+    let least = known.if-by_room-by_start.least in
+    let from_two : (by_room ≤ least)
+        × (by_start ≤ least)
+        × ((least ≡ by_room) ⊎ (least ≡ by_start)) =
+      elim known.if-by_room-by_start.branch [
+        | inl way ↦ (omega only (way.if-by_room-by_start.is, way.least-is), omega only way.least-is,
+            inr way.least-is)
+        | inr way ↦ (omega only way.least-is, omega only (way.if-by_room-by_start.is, way.least-is),
+            inl way.least-is)
+      ] in
+    let from_three : (min ≤ p) × (least ≤ p) × ((p ≡ min) ⊎ (p ≡ least)) =
+      elim known.if-least-min_prefix_len.branch [
+        | inl way ↦ (omega only way.value-is,
+            omega only (way.if-least-min_prefix_len.is, way.value-is), inl way.value-is)
+        | inr way ↦ (omega only (way.if-least-min_prefix_len.is, way.value-is),
+            omega only way.value-is, inr way.value-is)
+      ] in
+    let which : (p ≡ min) ⊎ ((p ≡ by_room) ⊎ (p ≡ by_start)) = elim from_three.2 [
+      | inl it ↦ inl it
+      | inr it ↦ elim from_two.2 [ inl one ↦ inr (inl (it ∙ one)) | inr one ↦ inr (inr (it ∙ one)) ]
+    ] in
+    let finish : (leading : ℕ)
+        → (((end - start + 1 ≡ 2 ^ 32) × (by_room ≡ 0))
+            ⊎ ((end - start + 1 < 2 ^ 32)
+                × LeadingZeros 32 (end - start + 1) leading
+                × (by_room ≡ leading + 1)))
+        → p ≡ (largest 32 min end start).prefix_len =
+      λ leading room. sym (
+        length_by_zeros 32 start end min by_room by_start known.trailing_zeros.result leading p
+          known.requires.0 known.ranges.end known.requires.1 known.trailing_zeros.ensures.value
+          known.by_start.is room from_three.0 (omega only (from_two.0, from_three.1))
+          (omega only (from_two.1, from_three.1)) which) in
+    elim known.if-end-eq4294967295.branch [
+      | inl way ↦ finish 0 (inl (omega only way.if-end-eq4294967295.is, way.by_room-is))
+      | inr way ↦ finish way.leading_zeros.result (
+          inr (omega only (way.if-end-eq4294967295.is, known.ranges.end),
+            way.leading_zeros.ensures.value, way.by_room-is ∙ way.by_room.is))
+    ]
+
+fits_in : (min start end p last : ℕ)
+    → min ≤ 32
+    → start ≤ end
+    → end < 2 ^ 32
+    → p ≡ (largest 32 min end start).prefix_len
+    → p ≤ 32 × start + (2 ^ (32 - p) - 1) ≤ end
+fits_in min start end p last less room small is =
+    let (_, high, _, inside, _) = largest_says 32 min end start less room in
+    let sized : 2 ^ (32 - p) ≡ 2 ^ (32 - (largest 32 min end start).prefix_len) =
+      ap (λ n. 2 ^ (32 - n)) is in
+    (omega only (high, is), omega only (inside, sized, two-pow-pos (32 - p)))
+
+pub subnets_v4-impl-Iterator-for-Ipv4Subnets-next-hostmask_of-requires {𝓁} :
+    subnets_v4-impl-Iterator-for-Ipv4Subnets-next-hostmask_of-requires-goal {𝓁}
+subnets_v4-impl-Iterator-for-Ipv4Subnets-next-hostmask_of-requires known =
+    (fits_in known.fields_of-self.min_prefix_len known.to_bits.result known.to_bits-2.result
+      known.next_prefix_len-prefix_len.result 0 known.invariant_of-self.valid known.if-start-end.is
+      known.to_bits-2.range known.next_prefix_len-prefix_len.ensures.value).0
+
+pub subnets_v4-impl-Iterator-for-Ipv4Subnets-next-with_len-requires {𝓁} :
+    subnets_v4-impl-Iterator-for-Ipv4Subnets-next-with_len-requires-goal {𝓁}
+subnets_v4-impl-Iterator-for-Ipv4Subnets-next-with_len-requires known =
+    (fits_in known.fields_of-self.min_prefix_len known.to_bits.result known.to_bits-2.result
+      known.next_prefix_len-prefix_len.result 0 known.invariant_of-self.valid known.if-start-end.is
+      known.to_bits-2.range known.next_prefix_len-prefix_len.ensures.value).0
+
+pub subnets_v4-impl-Iterator-for-Ipv4Subnets-next-overflow_add-last {𝓁} :
+    subnets_v4-impl-Iterator-for-Ipv4Subnets-next-overflow_add-last-goal {𝓁}
+subnets_v4-impl-Iterator-for-Ipv4Subnets-next-overflow_add-last known =
+    let fits =
+      fits_in known.fields_of-self.min_prefix_len known.to_bits.result known.to_bits-2.result
+        known.next_prefix_len-prefix_len.result 0 known.invariant_of-self.valid
+        known.if-start-end.is known.to_bits-2.range
+        known.next_prefix_len-prefix_len.ensures.value in
+    omega only (fits.1, known.hostmask_of.ensures.value, known.to_bits-2.range)
+
+pub subnets_v4-impl-Iterator-for-Ipv4Subnets-next-returns {𝓁} :
+    subnets_v4-impl-Iterator-for-Ipv4Subnets-next-returns-goal {𝓁}
+subnets_v4-impl-Iterator-for-Ipv4Subnets-next-returns known =
+    let start = known.fields_of-self.start in
+    let end = known.fields_of-self.end in
+    let min = known.fields_of-self.min_prefix_len in
+    let p = known.next_prefix_len-prefix_len.result in
+    let last = known.last.result in
+    let one = known.to_bits.ensures.value in
+    let other = known.to_bits-2.ensures.value in
+    let is : p ≡ (largest 32 min end start).prefix_len =
+      known.next_prefix_len-prefix_len.ensures.value
+      ∙ ap (λ n. (largest 32 min known.to_bits-2.result n).prefix_len) one
+      ∙ ap (λ n. (largest 32 min n start).prefix_len) other in
+    let room : start ≤ end = omega only (known.if-start-end.is, one, other) in
+    let small : end < 2 ^ 32 = omega only (known.to_bits-2.range, other) in
+    let fits = fits_in min start end p last known.invariant_of-self.valid room small is in
+    let positive = two-pow-pos (32 - p) in
+    let sum : last + 1 ≡ start + 2 ^ (32 - p) =
+      omega only (known.last.is, known.hostmask_of.ensures.value, one, positive) in
+    let new_start = known.if-last-lt4294967295.self-start in
+    let new_end = known.after-if-start-end.self-end in
+    let started : ((last < 4294967295) × (new_start ≡ last + 1))
+        ⊎ ((last ≡ 4294967295) × (new_start ≡ 4294967295)) =
+      elim known.if-last-lt4294967295.branch [
+        | inl way ↦
+            inl (way.if-last-lt4294967295.is, way.self-start-is ∙ way.from_bits-start.ensures.value)
+        | inr way ↦ inr (omega only (way.if-last-lt4294967295.is, known.last.range),
+            way.self-start-is ∙ way.from_bits-start-else-last-lt4294967295.ensures.value)
+      ] in
+    let ended : ((new_end ≡ 0) × ((start ≡ end) ⊎ (last ≡ 4294967295)))
+        ⊎ ((new_end ≡ end) × (last < 4294967295)) =
+      elim known.after-if-start-end.branch [
+        | inl way ↦ inl (way.self-end-is ∙ way.from_bits-end.ensures.value,
+            elim way.after-if-start-end-2.branch [
+              | inl it ↦ inl (omega only (it.if-start-end-2.is, one, other))
+              | inr it ↦ inr it.if-last-eq4294967295.is
+            ])
+        | inr way ↦
+            inr (way.self-end-is, omega only (way.if-last-eq4294967295.is, known.last.range))
+      ] in
+    let after : ((new_start ≡ start + 2 ^ (32 - p)) × (new_end ≡ end))
+        ⊎ ((new_end < new_start) × (end < start + 2 ^ (32 - p))) =
+      elim ended [
+        | inl (none, why) ↦ inr (omega only (none, started),
+            elim why [
+              | inl same ↦ omega only (same, positive)
+              | inr top ↦ omega only (top, sum, small)
+            ])
+        | inr (stays, below) ↦ inl (omega only (started, below, sum), stays)
+      ] in
+    record {
+      lower =
+          ap (cover 32) known.fields_of-self.is
+          ∙ cover_step 32 min end start p new_start new_end known.invariant_of-self.valid room is
+              after
+          ∙ ap
+              (λ (net : Net).
+                net ∷ cover 32 (record { start = new_start; end = new_end; min_prefix_len = min }))
+              (sym known.with_len.ensures.value)
+          ∙ ap (λ cut. known.with_len.result ∷ cover 32 cut) (sym known.end-self);
+    }

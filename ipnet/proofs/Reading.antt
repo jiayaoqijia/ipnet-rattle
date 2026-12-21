@@ -1,0 +1,225 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a text is split into, and what its digits make.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Str.Pattern use EndsWith, IsLastMatch, NoneEnds
+from Rattle.ipnet.specs.Nets use Net
+from Rattle.ipnet.specs.Text use IsLength, ReadsAfter, slash
+from native.List use
+    drop, drop_left, get_elem?, get_elem?-eq-none, length, length-append, lengths, take,
+    take-append, take_left
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Digits
+
+pub AllDigits : List ℕ → Type 0
+AllDigits digits = (i byte : ℕ) → get_elem? digits i ≡ some byte → 48 ≤ byte × byte ≤ 57
+
+pub are_digits :
+    (earlier : ℕ) (digits : List ℕ) (n : ℕ) → ReadsAfter earlier digits n → AllDigits digits
+unfolding AllDigits
+are_digits earlier [] n _ i byte found = absurd (grind only found)
+are_digits earlier (first ∷ rest) n (low, high, others) zero byte found =
+    grind only (found, low, high)
+are_digits earlier (first ∷ rest) n (low, high, others) (suc i) byte found =
+    are_digits (earlier * 10 + (first - 48)) rest n others i byte found
+
+pub no_digit : (earlier : ℕ) (digits : List ℕ) (n i byte : ℕ)
+    → get_elem? digits i ≡ some byte
+    → (byte < 48) ⊎ (57 < byte)
+    → ReadsAfter earlier digits n
+    → ⊥
+unfolding AllDigits
+no_digit earlier digits n i byte found out reads =
+    grind only (are_digits earlier digits n reads i byte found, out)
+
+-- ---- The last slash
+
+cancel_front : (front one other : List ℕ) → front ++ one ≡ front ++ other → one ≡ other
+cancel_front front one other same =
+    sym (drop_left front one) ∙ ap (drop (length front)) same ∙ drop_left front other
+
+same_front : (one other front back : List ℕ)
+    → length one ≡ length other
+    → one ++ front ≡ other ++ back
+    → one ≡ other
+same_front one other front back sized same =
+    sym (take_left one front)
+    ∙ ap (take (length one)) same
+    ∙ ap (λ n. take n (other ++ back)) sized
+    ∙ take_left other back
+
+at_middle :
+    (front : List ℕ) (x : ℕ) (back : List ℕ) → get_elem? (front ++ x ∷ back) (length front) ≡ some x
+at_middle front x back = at_back front (x ∷ back) (length front) 0 omega
+
+one_byte : (before match : List ℕ)
+    → EndsWith [ slash ] (before ++ match) (some (length match))
+    → match ≡ [ slash ]
+one_byte before match (counted, is) =
+    let sized = length-append before match in
+    sym (drop_left before match)
+    ∙ ap (λ n. drop n (before ++ match)) {x = length before}
+        {y = length (before ++ match) - length match} (omega only sized)
+    ∙ is
+
+-- No slash is followed by a digit once a search from the end says so.
+no_later : (text : List ℕ) (low : ℕ)
+    → NoneEnds (EndsWith [ slash ]) text low
+    → (host digits : List ℕ) → text ≡ host ++ slash ∷ digits
+    → AllDigits digits
+    → low ≤ length host + 1
+    → ⊥
+unfolding AllDigits
+no_later text low none_ends host digits is all small =
+    let i = length host + 1 in
+    let whole : text ≡ (host ++ [ slash ]) ++ digits =
+      is ∙ sym (append_assoc host [ slash ] digits) in
+    let sized : length (host ++ [ slash ]) ≡ i = length-append host [ slash ] in
+    let bounded : i ≤ length text =
+      omega only (ap length whole, length-append (host ++ [ slash ]) digits, sized) in
+    let boundary : IsBoundary text i = (bounded,
+      λ byte _ found.
+        let digit = all 0 byte (
+          sym (at_back (host ++ [ slash ]) digits i 0 (omega only sized))
+          ∙ ap (λ it. get_elem? it i) (sym whole)
+          ∙ found) in
+        grind only digit) in
+    let front : take i text ≡ host ++ [ slash ] =
+      ap (take i) whole
+      ∙ ap (λ n. take n ((host ++ [ slash ]) ++ digits)) (sym sized)
+      ∙ take_left (host ++ [ slash ]) digits in
+    none_ends i small boundary (
+      ap (λ it. drop (length it - 1) it) front
+      ∙ ap (λ n. drop n (host ++ [ slash ])) {y = length host} (omega only sized)
+      ∙ drop_left host [ slash ])
+
+pub last_slash : (text before match after host digits : List ℕ)
+    → IsLastMatch (EndsWith [ slash ]) text before match after
+    → text ≡ host ++ slash ∷ digits
+    → AllDigits digits
+    → (before ≡ host) × (after ≡ digits)
+unfolding AllDigits
+last_slash text before match after host digits (whole, ends, none_ends) is all =
+    let found : match ≡ [ slash ] = one_byte before match ends in
+    let split : text ≡ before ++ slash ∷ after =
+      whole ∙ ap (λ it. (before ++ it) ++ after) found ∙ append_assoc before [ slash ] after in
+    let sized : length (before ++ match) ≡ length before + 1 =
+      length-append before match ∙ ap (λ it. length before + length it) found in
+    let cases : (length before ≡ length host)
+        ⊎ ((length before < length host) ⊎ (length host < length before)) =
+      omega in
+    elim cases [
+      | inl same ↦
+          let front =
+            same_front before host (slash ∷ after) (slash ∷ digits) same (sym split ∙ is) in
+          let back : slash ∷ after ≡ slash ∷ digits =
+            cancel_front host (slash ∷ after) (slash ∷ digits)
+              (ap (λ it. it ++ slash ∷ after) (sym front) ∙ sym split ∙ is) in
+          (front, ap (drop 1) back)
+      | inr (inl less) ↦ absurd (
+          no_later text (length (before ++ match) + 1) none_ends host digits is all
+            (omega only (less, sized)))
+      | inr (inr more) ↦
+          let place = length before - length host - 1 in
+          let one : get_elem? text (length before) ≡ some slash =
+            ap (λ it. get_elem? it (length before)) split ∙ at_middle before slash after in
+          let inside : get_elem? text (length before) ≡ get_elem? digits place =
+            ap (λ it. get_elem? it (length before)) (is ∙ sym (append_assoc host [ slash ] digits))
+            ∙ at_back (host ++ [ slash ]) digits (length before) place
+                (omega only (more, length-append host [ slash ])) in
+          let digit = all place slash (sym inside ∙ one) in absurd (omega only digit)
+    ]
+
+pub no_slash : (text host digits : List ℕ)
+    → NoneEnds (EndsWith [ slash ]) text 0
+    → text ≡ host ++ slash ∷ digits
+    → AllDigits digits
+    → ⊥
+no_slash text host digits none_ends is all = no_later text 0 none_ends host digits is all omega
+
+-- ---- A network
+
+abbrev pub Spelled : (Host : List ℕ → ℕ → Type 0) (places most : ℕ) (text : List ℕ) → Net → Type 0
+Spelled Host places most text net =
+    (host digits : List ℕ) × (text ≡ host ++ slash ∷ digits)
+    × Host host net.addr
+    × IsLength places most digits net.prefix_len
+
+pub not_spelled : (Host : List ℕ → ℕ → Type 0) (places most : ℕ) (text : List ℕ) (net : Net)
+    → NoneEnds (EndsWith [ slash ]) text 0
+    → Spelled Host places most text net
+    → ⊥
+not_spelled Host places most text net none_ends (host, digits, is, _, (_, _, reads, _)) =
+    no_slash text host digits none_ends is (are_digits 0 digits net.prefix_len reads)
+
+-- What stands before the last slash and behind it says it all.
+pub spelled : (Host : List ℕ → ℕ → Type 0) (places most : ℕ) (text before match after : List ℕ)
+    → IsLastMatch (EndsWith [ slash ]) text before match after
+    → (net : Net)
+    → Spelled Host places most text net
+      ↔ (Host before net.addr × IsLength places most after net.prefix_len)
+spelled Host places most text before match after last net =
+    let text_is : text ≡ before ++ slash ∷ after =
+      last.0
+      ∙ ap (λ it. (before ++ it) ++ after) (one_byte before match last.1)
+      ∙ append_assoc before [ slash ] after in
+    (λ (host, digits, split, hosted, length_is).
+        let (front, back) =
+          last_slash text before match after host digits last split
+            (are_digits 0 digits net.prefix_len length_is.2) in
+        (subst (λ it. Host it net.addr) (sym front) hosted,
+          subst (λ it. IsLength places most it net.prefix_len) (sym back) length_is),
+      λ (hosted, length_is). (before, after, text_is, hosted, length_is))
+
+-- ---- What `rsplit_once` gives. `now` is the text of a part.
+
+mod _ {S : Type 0} (now : S → List ℕ) {text : List ℕ} where
+  abbrev pub Found : Option (S × S) → Type 0
+  Found (some parts) =
+      (match : List ℕ) × IsLastMatch (EndsWith [ slash ]) text (now parts.0) match (now parts.1)
+  Found none = NoneEnds (EndsWith [ slash ]) text 0
+
+  pub last_of : (found : Option (S × S)) (parts : S × S)
+      → found ≡ some parts
+      → Found found
+      → (match : List ℕ) × IsLastMatch (EndsWith [ slash ]) text (now parts.0) match (now parts.1)
+  last_of found parts is it = subst Found is it
+
+  pub none_of :
+      (found : Option (S × S)) → found ≡ none → Found found → NoneEnds (EndsWith [ slash ]) text 0
+  none_of found is it = subst Found is it
+
+-- ---- What `write!` puts together: nothing, the address, the slash, the digits and nothing
+
+pub written : (host digits : List ℕ) {bytes x y a b c d e f : List ℕ}
+    → a ≡ []
+    → c ≡ host
+    → d ≡ [ slash ]
+    → b ≡ c ++ d
+    → x ≡ a ++ b
+    → e ≡ digits
+    → f ≡ []
+    → y ≡ e ++ f
+    → bytes ≡ x ++ y
+    → bytes ≡ host ++ slash ∷ digits
+written host digits {bytes} {x} {y} {a} {b} {c} {d} {e} {f} a_is c_is d_is b_is x_is e_is f_is y_is
+      is =
+    let front : x ≡ host ++ [ slash ] =
+      x_is
+      ∙ ap (λ it. it ++ b) a_is
+      ∙ b_is
+      ∙ ap (λ it. it ++ d) c_is
+      ∙ ap (λ it. host ++ it) d_is in
+    let back : y ≡ digits = y_is ∙ ap (λ it. e ++ it) f_is ∙ append-nil e ∙ e_is in
+    is
+    ∙ ap (λ it. it ++ y) front
+    ∙ append_assoc host [ slash ] y
+    ∙ ap (λ it. host ++ slash ∷ it) back

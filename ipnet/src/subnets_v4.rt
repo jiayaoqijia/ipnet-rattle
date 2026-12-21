@@ -1,0 +1,80 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The largest IPv4 networks from one address to another.
+
+use crate::v4::{Ipv4Net, hostmask_of};
+use std::iter::FusedIterator;
+use std::marker::Model;
+use std::net::Ipv4Addr;
+
+/// The addresses from `start` to `end`, with both, as networks: each the largest that can begin there, with a prefix
+/// length of `min_prefix_len` or more.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Ipv4Subnets {
+    start: Ipv4Addr,
+    end: Ipv4Addr,
+    min_prefix_len: u8,
+
+    ghost valid: { min_prefix_len ≤ 32 },
+}
+
+impl Model for Ipv4Subnets {
+    ghost Value = { specs.Cut };
+    ghost Ipv4Subnets = {
+        λ start end min_prefix_len. record { start = start; end = end; min_prefix_len = min_prefix_len }
+    };
+}
+
+/// The prefix length of the largest network that begins at `start` and doesn't go past `end`.
+#[inline]
+fn next_prefix_len(start: u32, end: u32, min_prefix_len: u8) -> u8
+    requires { start ≤ end × min_prefix_len ≤ 32 }
+    ensures { result ≡ (specs.largest 32 min_prefix_len end start).prefix_len }
+{
+    // The addresses that are left have room for this length, and `start` is a multiple of the size of that one.
+    let by_room = if end - start == u32::MAX { 0 } else { (end - start + 1).leading_zeros() + 1 };
+    let by_start = 32 - start.trailing_zeros();
+    let least = if by_room < by_start { by_start } else { by_room };
+    if least < min_prefix_len as u32 { min_prefix_len } else { least as u8 }
+}
+
+impl Ipv4Subnets {
+    /// `min_prefix_len` has to be at most 32.
+    #[inline]
+    pub fn new(start: Ipv4Addr, end: Ipv4Addr, min_prefix_len: u8) -> Ipv4Subnets
+        requires { min_prefix_len ≤ 32 }
+        ensures { result ≡ record { start = start; end = end; min_prefix_len = min_prefix_len } }
+    {
+        Ipv4Subnets { start, end, min_prefix_len }
+    }
+}
+
+impl Iterator for Ipv4Subnets {
+    type Item = Ipv4Net;
+
+    ghost next_gives = { specs.iter.Lifted (specs.TakesFirst (specs.cover 32)) };
+    ghost remaining = { specs.ends_first (specs.cover 32) };
+
+    #[inline]
+    fn next(&mut self) -> Option<Ipv4Net> {
+        let first = self.start;
+        let (start, end) = (first.to_bits(), self.end.to_bits());
+        if start > end {
+            return None;
+        }
+        let prefix_len = next_prefix_len(start, end, self.min_prefix_len);
+        let last = start + hostmask_of(prefix_len);
+        if last < u32::MAX {
+            self.start = Ipv4Addr::from_bits(last + 1);
+        } else {
+            self.start = Ipv4Addr::from_bits(u32::MAX);
+        }
+        if start == end || last == u32::MAX {
+            self.end = Ipv4Addr::from_bits(0);
+        }
+        Some(Ipv4Net::with_len(first, prefix_len))
+    }
+}
+
+impl FusedIterator for Ipv4Subnets {}

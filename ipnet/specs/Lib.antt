@@ -1,0 +1,20 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Nets` says what a network is and which addresses it has, `Lists` which addresses and networks the iterators
+-- give and what `aggregate` promises, and `Text` how a network is written. The contracts of the public functions
+-- mention nothing else than these three and `Steps`, which has the same for either version and says what one call of
+-- `next` does.
+
+pub mod Lemmas
+pub mod Nets
+pub mod Lists
+pub mod Text
+pub mod Steps
+pub from Lists use *
+pub from Nets use *
+pub use Rattle.core.specs.Traits.Iterator as iter
+pub use Rattle.std.specs.Fmt as fmt
+pub from Rattle.std.specs.System.Net use Parses
+pub from Steps use *
+pub from Text use *

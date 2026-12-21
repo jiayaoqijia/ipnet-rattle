@@ -1,0 +1,37 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The two errors.
+
+use std::error::Error;
+use std::fmt;
+
+/// A prefix length is too long, or a mask is that of none.
+///
+/// Valid prefix lengths are 0 to 32 for IPv4 and 0 to 128 for IPv6.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrefixLenError;
+
+impl fmt::Display for PrefixLenError {
+    ghost shows = { λ _. Some specs.fmt.message };
+
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("invalid IP prefix length")
+    }
+}
+
+impl Error for PrefixLenError {}
+
+/// A text isn't that of a network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AddrParseError(pub(crate) ());
+
+impl fmt::Display for AddrParseError {
+    ghost shows = { λ _. Some specs.fmt.message };
+
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("invalid IP address syntax")
+    }
+}
+
+impl Error for AddrParseError {}

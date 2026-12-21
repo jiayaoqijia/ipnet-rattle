@@ -1,0 +1,39 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! IPv4 and IPv6 networks such as `10.0.0.0/8`, with the interface of the Rust crate `ipnet`.
+//!
+//! `specs/Nets.antt` says in plain arithmetic which addresses a network has, `specs/Lists.antt` what the iterators
+//! give and what `aggregate` promises, and `specs/Text.antt` how a network is written. The contracts say that each
+//! function here gives exactly that.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod aggregate;
+mod error;
+mod ext;
+mod mask;
+mod net;
+mod range;
+mod range_v4;
+mod range_v6;
+mod subnets;
+mod subnets_v4;
+mod subnets_v6;
+mod text;
+mod v4;
+mod v6;
+
+pub use error::{AddrParseError, PrefixLenError};
+pub use ext::{IpAdd, IpBitAnd, IpBitOr, IpSub};
+pub use mask::{ip_mask_to_prefix, ipv4_mask_to_prefix, ipv6_mask_to_prefix};
+pub use net::{Contains, IpNet};
+pub use range::IpAddrRange;
+pub use range_v4::Ipv4AddrRange;
+pub use range_v6::Ipv6AddrRange;
+pub use subnets::IpSubnets;
+pub use subnets_v4::Ipv4Subnets;
+pub use subnets_v6::Ipv6Subnets;
+pub use v4::Ipv4Net;
+pub use v6::Ipv6Net;

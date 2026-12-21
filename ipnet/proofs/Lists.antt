@@ -1,0 +1,178 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What `next` of the subnets takes from the list, and when that list is one of networks with the same length.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.ipnet.crate.proofs.Numbers use
+    at_start, fits_is, fits_says, is_start, multiple_of_less, power_split, shortest_fits,
+    shortest_is
+from Rattle.ipnet.specs.Lists use
+    Cut, blocks, cover, cover_from, fits, largest, row, shortest_from, subnets
+from Rattle.ipnet.specs.Nets use Net, broadcast, network, size
+from native.Bits use two-pow-pos
+from native.Bool use eqb, leb, ltb
+from native.Nat use add-mod_right, le-mul_of_pos_right, mul-add, one-mul, suc-mul
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The parts of the first network.
+pub largest_says : (w min end start : ℕ)
+    → min ≤ w
+    → start ≤ end
+    → let p = (largest w min end start).prefix_len in
+      min ≤ p
+      × p ≤ w
+      × (start % 2 ^ (w - p) ≡ 0)
+      × (start + 2 ^ (w - p) ≤ end + 1)
+      × ((m : ℕ) → min ≤ m → m < p → fits w end start m ≡ true → ⊥)
+largest_says w min end start less room =
+    let (low, high, fit, least) = shortest_fits w end start (w - min) min (omega only less) room in
+    let (even, inside) = fits_says w end start (shortest_from w end start (w - min) min) fit in
+    (low, high, even, inside, least)
+
+pub cover_ends : (w min end steps start : ℕ) → end < start → cover_from w min end steps start ≡ []
+cover_ends w min end zero start past = refl
+cover_ends w min end (suc steps) start past =
+    let no : leb start end ≡ false = grind only past in
+    ap
+      (λ b.
+        cond b
+          (largest w min end start
+            ∷ cover_from w min end steps (start + size w (largest w min end start)))
+          [])
+      no
+
+-- More steps than there are addresses change nothing.
+pub steps_same : (w min end one other start : ℕ)
+    → end + 1 ≤ start + one
+    → end + 1 ≤ start + other
+    → cover_from w min end one start ≡ cover_from w min end other start
+steps_same w min end zero other start enough also =
+    sym (cover_ends w min end other start (omega only enough))
+steps_same w min end (suc one) zero start enough also =
+    cover_ends w min end (suc one) start (omega only also)
+steps_same w min end (suc one) (suc other) start enough also =
+    let net = largest w min end start in
+    let more = two-pow-pos (w - net.prefix_len) in
+    ap (λ rest. cond (leb start end) (net ∷ rest) [])
+      (steps_same w min end one other (start + size w net) (omega only (enough, more))
+        (omega only (also, more)))
+
+pub cover_next : (w min end start : ℕ)
+    → start ≤ end
+    → cover w (record { start = start; end = end; min_prefix_len = min })
+      ≡ largest w min end start
+        ∷ cover w (record {
+          start = start + size w (largest w min end start);
+          end = end;
+          min_prefix_len = min;
+        })
+cover_next w min end start room =
+    let net = largest w min end start in
+    let more = two-pow-pos (w - net.prefix_len) in
+    let yes : leb start end ≡ true = grind only room in
+    let count : end + 1 - start ≡ suc (end - start) = omega only room in
+    ap (λ steps. cover_from w min end steps start) count
+    ∙ ap (λ b. cond b (net ∷ cover_from w min end (end - start) (start + size w net)) []) yes
+    ∙ ap (λ rest. net ∷ rest)
+        (steps_same w min end (end - start) (end + 1 - (start + size w net)) (start + size w net)
+          (omega only (room, more)) (omega only more))
+
+pub cover_none : (w min end start : ℕ)
+    → end < start
+    → cover w (record { start = start; end = end; min_prefix_len = min }) ≡ []
+cover_none w min end start past = cover_ends w min end (end + 1 - start) start past
+
+-- If every place is a multiple of the size, then all networks have the least length that is allowed.
+pub cover_blocks : (w p end count steps start : ℕ)
+    → p ≤ w
+    → start % 2 ^ (w - p) ≡ 0
+    → end + 1 ≡ start + count * 2 ^ (w - p)
+    → count ≤ steps
+    → cover_from w p end steps start ≡ blocks w p start count
+cover_blocks w p end zero steps start less even is enough =
+    cover_ends w p end steps start (omega only is)
+cover_blocks w p end (suc count) zero start less even is enough = absurd (omega only enough)
+cover_blocks w p end (suc count) (suc steps) start less even is enough =
+    let block = 2 ^ (w - p) in
+    let more = two-pow-pos (w - p) in
+    let next : end + 1 ≡ start + block + count * block = omega only (is, suc-mul count block) in
+    let yes : leb start end ≡ true = grind only (next, more) in
+    let fit = fits_is w end start p even (omega only next) in
+    let same : shortest_from w end start (w - p) p ≡ p =
+      shortest_is w end start (w - p) p p (omega only less) omega less fit
+        λ m low high _. omega only (low, high) in
+    ap
+      (λ b.
+        cond b
+          (largest w p end start
+            ∷ cover_from w p end steps (start + size w (largest w p end start)))
+          [])
+      yes
+    ∙ ap
+        (λ n.
+          (record { addr = start; prefix_len = n })
+          ∷ cover_from w p end steps (start + 2 ^ (w - n)))
+        same
+    ∙ ap (λ rest. (record { addr = start; prefix_len = p }) ∷ rest)
+        (cover_blocks w p end count steps (start + block) less (add-mod_right start block ∙ even)
+          next (omega only enough))
+
+pub cover_subnets : (w : ℕ) (net : Net) (p : ℕ)
+    → net.prefix_len ≤ p
+    → p ≤ w
+    → cover w (record { start = network w net; end = broadcast w net; min_prefix_len = p })
+      ≡ subnets w net p
+cover_subnets w net p more less =
+    let block = 2 ^ (w - p) in
+    let count = 2 ^ (p - net.prefix_len) in
+    let split : size w net ≡ count * block =
+      power_split (w - net.prefix_len) (w - p) (omega only more)
+      ∙ ap (λ n. 2 ^ n * block) {y = p - net.prefix_len} (omega only (more, less)) in
+    let positive = two-pow-pos (w - p) in
+    let some = two-pow-pos (w - net.prefix_len) in
+    let q = net.addr / size w net in
+    let even : network w net % block ≡ 0 =
+      multiple_of_less (w - p) (w - net.prefix_len) (network w net) (omega only more)
+        (is_start (w - net.prefix_len) net.addr) in
+    let sum : broadcast w net + 1 ≡ network w net + count * block = omega only (split, some) in
+    let enough : count ≤ count * block = le-mul_of_pos_right count positive in
+    cover_blocks w p (broadcast w net) count (broadcast w net + 1 - network w net) (network w net)
+      less even sum (omega only (enough, sum))
+
+-- One call of `next`. It either goes on behind the network, or leaves nothing if that was the last.
+pub cover_step : (w min end start p new_start new_end : ℕ)
+    → min ≤ w
+    → start ≤ end
+    → p ≡ (largest w min end start).prefix_len
+    → ((new_start ≡ start + 2 ^ (w - p)) × (new_end ≡ end))
+      ⊎ ((new_end < new_start) × (end < start + 2 ^ (w - p)))
+    → cover w (record { start = start; end = end; min_prefix_len = min })
+      ≡ record { addr = start; prefix_len = p }
+        ∷ cover w (record { start = new_start; end = new_end; min_prefix_len = min })
+cover_step w min end start p new_start new_end less room is after =
+    let net = largest w min end start in
+    let rest = cover w (record { start = new_start; end = new_end; min_prefix_len = min }) in
+    let next = start + size w net in
+    let same : next ≡ start + 2 ^ (w - p) = ap (λ n. start + 2 ^ (w - n)) (sym is) in
+    let others : cover w (record { start = next; end = end; min_prefix_len = min }) ≡ rest =
+      elim after [
+        | inl (goes_on, stays) ↦
+            ap (λ n. cover w (record { start = n; end = end; min_prefix_len = min }))
+              (same ∙ sym goes_on)
+            ∙ ap (λ n. cover w (record { start = new_start; end = n; min_prefix_len = min }))
+                (sym stays)
+        | inr (empty, past) ↦
+            cover_none w min end next (omega only (past, same))
+            ∙ sym (cover_none w min new_end new_start empty)
+      ] in
+    cover_next w min end start room
+    ∙ ap
+        (λ n.
+          (record { addr = start; prefix_len = n })
+          ∷ cover w (record { start = next; end = end; min_prefix_len = min }))
+        (sym is)
+    ∙ ap (λ list. (record { addr = start; prefix_len = p }) ∷ list) others

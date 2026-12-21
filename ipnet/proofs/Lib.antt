@@ -1,0 +1,27 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Aggregate
+pub mod AggregateV4
+pub mod AggregateV6
+pub mod Either
+pub mod Joining
+pub mod Lists
+pub mod Numbers
+pub mod RangesV4
+pub mod RangesV6
+pub mod Reading
+pub mod Rows
+pub mod Sorted
+pub mod SubnetsV4
+pub mod SubnetsV6
+pub mod TextEither
+pub mod TextV4
+pub mod TextV6
+pub mod V4
+pub mod V6
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub ruleset default_tactic = (auto)

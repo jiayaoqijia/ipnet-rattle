@@ -1,0 +1,256 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the ranges of IPv4 addresses.
+
+from RattleGenerated.Prelude use ThisTarget
+mod RangesV4 ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Skipping use Counts
+from Rattle.core.specs.Traits.Iterator use Lifted, SkipsThenYields
+from Rattle.core.specs.Traits.Iterator.Results use IsLast
+from Rattle.ipnet.crate.needs use
+    range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-next_back-returns-then-start-end-goal,
+    range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-nth_back-returns-goal,
+    range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-nth_back-returns-then-n-place-2-goal,
+    range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-nth_back-returns-then-n-place-goal,
+    range_v4-impl-Ipv4AddrRange-max-returns-goal,
+    range_v4-impl-Iterator-for-Ipv4AddrRange-count-returns-goal,
+    range_v4-impl-Iterator-for-Ipv4AddrRange-last-returns-goal,
+    range_v4-impl-Iterator-for-Ipv4AddrRange-nth-overflow_add-found-goal,
+    range_v4-impl-Iterator-for-Ipv4AddrRange-nth-overflow_add-start-goal,
+    range_v4-impl-Iterator-for-Ipv4AddrRange-nth-returns-goal,
+    range_v4-impl-Iterator-for-Ipv4AddrRange-nth-returns-then-n-place-2-goal,
+    range_v4-impl-Iterator-for-Ipv4AddrRange-nth-returns-then-n-place-goal
+from Rattle.ipnet.crate.proofs.Rows use
+    counts, counts_wrapped, final_address, first_address, last_address, lasts_by, no_addresses,
+    nth_back_none, nth_back_some, nth_none, nth_some, only_address, span
+from Rattle.ipnet.specs.Lists use Span, addresses
+from Rattle.ipnet.specs.Steps use TakesFirst, TakesLast, final
+from native.Bits use two-pow-pos
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev front {𝓁} : Span → ℕ → Option ℕ → Span → Type 𝓁
+front = SkipsThenYields {𝓁} (Lifted (TakesFirst addresses))
+
+nothing : (after : Span) → after ≡ span 1 0 → addresses after ≡ []
+nothing after is = ap addresses is ∙ no_addresses 1 0 omega
+
+placed : (range : Span) (found : Option ℕ) (place : ℕ)
+    → found ≡ some place
+    → (elim found as (λ _. Type 0) [
+      | some place ↦ range.start + place ≡ range.end
+      | none ↦ range.end < range.start
+    ])
+    → range.start + place ≡ range.end
+placed range found place is holds =
+    subst
+      (λ (it : Option ℕ). elim it as (λ _. Type 0) [
+        | some place ↦ range.start + place ≡ range.end
+        | none ↦ range.end < range.start
+      ])
+      is holds
+
+unplaced : (range : Span) (found : Option ℕ)
+    → found ≡ none
+    → (elim found as (λ _. Type 0) [
+      | some place ↦ range.start + place ≡ range.end
+      | none ↦ range.end < range.start
+    ])
+    → range.end < range.start
+unplaced range found is holds =
+    subst
+      (λ (it : Option ℕ). elim it as (λ _. Type 0) [
+        | some place ↦ range.start + place ≡ range.end
+        | none ↦ range.end < range.start
+      ])
+      is holds
+
+pub range_v4-impl-Ipv4AddrRange-max-returns {𝓁} : range_v4-impl-Ipv4AddrRange-max-returns-goal {𝓁}
+range_v4-impl-Ipv4AddrRange-max-returns known =
+    let start = known.fields_of-self.start in
+    let end = known.fields_of-self.end in
+    elim known.if-to_bits-to_bits.branch [
+      | inl way ↦
+          way.value-is
+          ∙ sym (
+              ap (λ it. final (addresses it)) known.fields_of-self.is
+              ∙ final_address start end (
+                  omega only (way.if-to_bits-to_bits.is, known.to_bits.ensures.value,
+                    known.to_bits-2.ensures.value)))
+      | inr way ↦
+          way.value-is
+          ∙ sym (
+              ap (λ it. final (addresses it)) known.fields_of-self.is
+              ∙ ap final (
+                  no_addresses start end (
+                    omega only (way.if-to_bits-to_bits.is, known.to_bits.ensures.value,
+                      known.to_bits-2.ensures.value))))
+    ]
+
+pub range_v4-impl-Iterator-for-Ipv4AddrRange-last-returns {𝓁} :
+    range_v4-impl-Iterator-for-Ipv4AddrRange-last-returns-goal {𝓁}
+range_v4-impl-Iterator-for-Ipv4AddrRange-last-returns _ known =
+    lasts_by known.args.self.start known.args.self.end known.max.result known.max.ensures.value
+
+-- ---- `nth`
+
+pub range_v4-impl-Iterator-for-Ipv4AddrRange-nth-returns-then-n-place {𝓁} :
+    range_v4-impl-Iterator-for-Ipv4AddrRange-nth-returns-then-n-place-goal {𝓁}
+range_v4-impl-Iterator-for-Ipv4AddrRange-nth-returns-then-n-place _ known =
+    let whole =
+      placed known.args.self.old known.last_place-place.result known.in-Some.field-0
+        known.in-Some.is known.last_place-place.ensures.value in
+    nth_none known.args.self.old.start known.args.self.old.end known.args.n known.args.self.new
+      (omega only (known.if-n-place.is, whole))
+      (nothing known.args.self.new known.finish-then-n-place.ensures.value)
+
+pub range_v4-impl-Iterator-for-Ipv4AddrRange-nth-returns-then-n-place-2 {𝓁} :
+    range_v4-impl-Iterator-for-Ipv4AddrRange-nth-returns-then-n-place-2-goal {𝓁}
+range_v4-impl-Iterator-for-Ipv4AddrRange-nth-returns-then-n-place-2 _ known =
+    let old = known.args.self.old in
+    let whole =
+      placed old known.last_place-place.result known.in-Some.field-0 known.in-Some.is
+        known.last_place-place.ensures.value in
+    let is_end = ap (λ (it : Span). it.end) known.fields_of-self.is in
+    subst (λ at. front {𝓁} old known.args.n (some at) known.args.self.new) is_end
+      (nth_some old.start old.end known.args.n old.end known.args.self.new
+        (omega only (known.if-n-place-2.is, whole)) omega
+        (nothing known.args.self.new known.finish-then-n-place-2.ensures.value
+          ∙ sym (no_addresses (old.end + 1) old.end omega)))
+
+pub range_v4-impl-Iterator-for-Ipv4AddrRange-nth-overflow_add-found {𝓁} :
+    range_v4-impl-Iterator-for-Ipv4AddrRange-nth-overflow_add-found-goal {𝓁}
+range_v4-impl-Iterator-for-Ipv4AddrRange-nth-overflow_add-found _ known =
+    let old = known.args.self.old in
+    let whole =
+      placed old known.last_place-place.result known.in-Some.field-0 known.in-Some.is
+        known.last_place-place.ensures.value in
+    let is_start = ap (λ (it : Span). it.start) known.fields_of-self.is in
+    omega only (known.if-n-place.is, whole, known.to_bits.ensures.value, is_start,
+      known.last_place-place.ensures.small)
+
+pub range_v4-impl-Iterator-for-Ipv4AddrRange-nth-overflow_add-start {𝓁} :
+    range_v4-impl-Iterator-for-Ipv4AddrRange-nth-overflow_add-start-goal {𝓁}
+range_v4-impl-Iterator-for-Ipv4AddrRange-nth-overflow_add-start _ known =
+    let old = known.args.self.old in
+    let whole =
+      placed old known.last_place-place.result known.in-Some.field-0 known.in-Some.is
+        known.last_place-place.ensures.value in
+    let is_start = ap (λ (it : Span). it.start) known.fields_of-self.is in
+    omega only (known.if-n-place.is, known.if-n-place-2.is, whole, known.found.is,
+      known.to_bits.ensures.value, is_start, known.last_place-place.ensures.small)
+
+pub range_v4-impl-Iterator-for-Ipv4AddrRange-nth-returns {𝓁} :
+    range_v4-impl-Iterator-for-Ipv4AddrRange-nth-returns-goal {𝓁}
+range_v4-impl-Iterator-for-Ipv4AddrRange-nth-returns _ known =
+    let old = known.args.self.old in
+    let start = known.fields_of-self.start in
+    let end = known.fields_of-self.end in
+    let at = known.found.result in
+    let whole =
+      placed old known.last_place-place.result known.in-Some.field-0 known.in-Some.is
+        known.last_place-place.ensures.value in
+    let is_end = ap (λ (it : Span). it.end) known.fields_of-self.is in
+    let is_start = ap (λ (it : Span). it.start) known.fields_of-self.is in
+    let after : known.args.self.new ≡ span (at + 1) old.end =
+      known.end-self
+      ∙ ap (λ n. span n end) known.from_bits-start.ensures.value
+      ∙ ap (λ n. span (at + 1) n) (sym is_end) in
+    subst (λ n. front {𝓁} old known.args.n (some n) known.args.self.new)
+      (sym known.from_bits.ensures.value)
+      (nth_some old.start old.end known.args.n at known.args.self.new
+        (omega only (known.found.is, known.to_bits.ensures.value, is_start))
+        (omega only
+          (known.if-n-place.is, whole, known.found.is, known.to_bits.ensures.value, is_start))
+        (ap addresses after))
+
+-- ---- `next_back` and `nth_back`
+
+pub range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-next_back-returns-then-start-end {𝓁} :
+    range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-next_back-returns-then-start-end-goal {𝓁}
+range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-next_back-returns-then-start-end known =
+    let start = known.fields_of-self.start in
+    let end = known.fields_of-self.end in
+    let less = known.from_bits-end.result in
+    record {
+      lower =
+          ap addresses known.fields_of-self.is
+          ∙ last_address start end less
+              (omega only
+                (known.if-start-end.is, known.to_bits.ensures.value, known.to_bits-2.ensures.value))
+              (omega only (known.if-start-end.is, known.from_bits-end.ensures.value,
+                known.to_bits-2.ensures.value))
+          ∙ ap (λ it. addresses it ++ [ end ]) (sym known.end-self);
+    }
+
+pub range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-nth_back-returns-then-n-place {𝓁} :
+    range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-nth_back-returns-then-n-place-goal {𝓁}
+range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-nth_back-returns-then-n-place _ known =
+    let whole =
+      placed known.args.self.old known.last_place-place.result known.in-Some.field-0
+        known.in-Some.is known.last_place-place.ensures.value in
+    nth_back_none known.args.self.old.start known.args.self.old.end known.args.n known.args.self.new
+      (omega only (known.if-n-place.is, whole))
+      (nothing known.args.self.new known.finish-then-n-place.ensures.value)
+
+abbrev back {𝓁} : Span → ℕ → Option ℕ → Span → Type 𝓁
+back = SkipsThenYields {𝓁} (Lifted (TakesLast addresses))
+
+pub range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-nth_back-returns-then-n-place-2 {𝓁} :
+    range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-nth_back-returns-then-n-place-2-goal {𝓁}
+range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-nth_back-returns-then-n-place-2 _ known =
+    let old = known.args.self.old in
+    let whole =
+      placed old known.last_place-place.result known.in-Some.field-0 known.in-Some.is
+        known.last_place-place.ensures.value in
+    let is_start = ap (λ (it : Span). it.start) known.fields_of-self.is in
+    subst (λ at. back {𝓁} old known.args.n (some at) known.args.self.new) is_start
+      (nth_back_some old.start old.end known.args.n old.start known.args.self.new
+        (omega only (known.if-n-place-2.is, whole)) omega
+        (only_address old.start
+          ∙ ap (λ rest. rest ++ [ old.start ])
+              (sym (nothing known.args.self.new known.finish-then-n-place-2.ensures.value))))
+
+pub range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-nth_back-returns {𝓁} :
+    range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-nth_back-returns-goal {𝓁}
+range_v4-impl-DoubleEndedIterator-for-Ipv4AddrRange-nth_back-returns _ known =
+    let old = known.args.self.old in
+    let start = known.fields_of-self.start in
+    let at = known.found.result in
+    let whole =
+      placed old known.last_place-place.result known.in-Some.field-0 known.in-Some.is
+        known.last_place-place.ensures.value in
+    let is_end = ap (λ (it : Span). it.end) known.fields_of-self.is in
+    let is_start = ap (λ (it : Span). it.start) known.fields_of-self.is in
+    let after : known.args.self.new ≡ span old.start (at - 1) =
+      known.end-self
+      ∙ ap (λ n. span start n) known.from_bits-end.ensures.value
+      ∙ ap (λ n. span n (at - 1)) (sym is_start) in
+    let sum : at + known.args.n ≡ old.end =
+      omega only
+        (known.if-n-place.is, whole, known.found.is, known.to_bits.ensures.value, is_end) in
+    let less : old.start < at =
+      omega only (known.if-n-place.is, known.if-n-place-2.is, whole, sum) in
+    subst (λ n. back {𝓁} old known.args.n (some n) known.args.self.new)
+      (sym known.from_bits.ensures.value)
+      (nth_back_some old.start old.end known.args.n at known.args.self.new sum (omega only less) (
+        last_address old.start at (at - 1) (omega only less) (omega only less)
+        ∙ ap (λ it. addresses it ++ [ at ]) (sym after)))
+
+-- ---- Only here
+
+pub range_v4-impl-Iterator-for-Ipv4AddrRange-count-returns {𝓁} :
+    range_v4-impl-Iterator-for-Ipv4AddrRange-count-returns-goal {𝓁}
+range_v4-impl-Iterator-for-Ipv4AddrRange-count-returns _ known =
+    let range = known.args.self in
+    counts range.start range.end known.match-last_place.value (elim known.match-last_place.branch [
+      | inl way ↦ omega only (way.value-is,
+          placed range known.last_place.result way.in-Some.field-0 way.in-Some.is
+            known.last_place.ensures.value)
+      | inr way ↦ omega only (way.value-is,
+          unplaced range known.last_place.result way.in-None.is known.last_place.ensures.value)
+    ])

@@ -1,0 +1,144 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of `aggregate` for IPv6.
+
+from RattleGenerated.Prelude use ThisTarget
+mod AggregateV6 ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Traits.Cmp use IsSorted
+from Rattle.ipnet.crate.needs use
+    aggregate-impl-Ipv6Net-aggregate-loop-net-preserved-goal,
+    aggregate-impl-Ipv6Net-aggregate-returns-goal, aggregate-ipv6_cover-cover-preserved-goal,
+    aggregate-ipv6_cover-returns-goal, aggregate-ipv6_join-join-preserved-goal
+from Rattle.ipnet.crate.proofs.Joining use Ordered, aggregate_is, span_of, spans_of
+from Rattle.ipnet.crate.proofs.Sorted use same_moved, sorted_spans
+from Rattle.ipnet.specs.Lists use cover
+from Rattle.ipnet.specs.Nets use Net
+from Rattle.ipnet.specs.Steps use between, join, join_from, later
+from native.Bool use leb, ltb
+from native.List use drop, get_elem?, length, lengths
+from std.Bool use cond, false, true
+from std.List use List, Permᴰ, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The networks of one span
+
+pub aggregate-ipv6_cover-cover-preserved {𝓁} : aggregate-ipv6_cover-cover-preserved-goal {𝓁}
+aggregate-ipv6_cover-cover-preserved known =
+    let step : cover 128 known.cover.left
+        ≡ known.in-Some.field-0 ∷ cover 128 known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    ap (λ it. it ++ cover 128 known.borrow-next.new) known.push.ensures.value
+    ∙ append_assoc known.cover.nets [ known.in-Some.field-0 ] (cover 128 known.borrow-next.new)
+    ∙ ap (λ it. known.cover.nets ++ it) (sym step)
+    ∙ known.cover.invariant
+
+pub aggregate-ipv6_cover-returns {𝓁} : aggregate-ipv6_cover-returns-goal {𝓁}
+aggregate-ipv6_cover-returns known =
+    let none_left : cover 128 known.cover.left ≡ [] =
+      grind only (known.next.ensures.value, known.in-None.is) in
+    known.end-nets
+    ∙ sym (append-nil known.cover.nets)
+    ∙ ap (λ it. known.cover.nets ++ it) (sym none_left)
+    ∙ known.cover.invariant
+
+-- ---- Going over the spans
+
+pub aggregate-ipv6_join-join-preserved {𝓁} : aggregate-ipv6_join-join-preserved-goal {𝓁}
+aggregate-ipv6_join-join-preserved known =
+    let spans = known.args.spans.now in
+    let was = known.join in
+    let now = known.if-next_start-saturating_add in
+    let span = known.element-spans-2.value in
+    let rest = drop (was.i + 1) spans in
+    let left : drop was.i spans ≡ span ∷ rest = drop_next spans was.i known.element-spans-2.is in
+    let at : known.i.result ≡ was.i + 1 = omega only known.i.is in
+    let more : was.i < length spans = omega only (known.join-test.is, known.len.ensures.value) in
+    let whole : was.nets ++ join_from 128 was.start was.end (span ∷ rest) ≡ join 128 spans =
+      ap (λ it. was.nets ++ join_from 128 was.start was.end it) (sym left) ∙ was.invariant.2 in
+    let step : now.nets ++ join_from 128 now.start now.end rest
+        ≡ was.nets ++ join_from 128 was.start was.end (span ∷ rest) =
+      elim now.branch [
+        | inl way ↦
+            let yes : leb span.0 (was.end + 1) ≡ true =
+              grind only
+                (way.if-next_start-saturating_add.is, known.saturating_add.ensures.bounds) in
+            let far : now.end ≡ later was.end span.1 =
+              way.end-is ∙ (elim way.if-end-next_end.branch [
+                | inl it ↦ it.end-is ∙ grind only it.if-end-next_end.is
+                | inr it ↦ it.end-is ∙ grind only it.if-end-next_end.is
+              ]) in
+            ap (λ it. it ++ join_from 128 now.start now.end rest) way.nets-is
+            ∙ ap (λ it. was.nets ++ join_from 128 it now.end rest) way.start-is
+            ∙ ap (λ it. was.nets ++ join_from 128 was.start it rest) far
+            ∙ ap
+                (λ b.
+                  was.nets
+                  ++ cond b (join_from 128 was.start (later was.end span.1) rest)
+                      (between 128 was.start was.end ++ join_from 128 span.0 span.1 rest))
+                (sym yes)
+        | inr way ↦
+            let no : leb span.0 (was.end + 1) ≡ false =
+              grind only (way.if-next_start-saturating_add.is, known.saturating_add.ensures.value,
+                known.ranges-next_start.next_start) in
+            ap (λ it. it ++ join_from 128 now.start now.end rest)
+              (way.nets-is ∙ way.ipv6_cover.ensures.value)
+            ∙ append_assoc was.nets (between 128 was.start was.end)
+                (join_from 128 now.start now.end rest)
+            ∙ ap
+                (λ it. was.nets ++ (between 128 was.start was.end ++ join_from 128 it now.end rest))
+                way.start-is
+            ∙ ap (λ it. was.nets ++ (between 128 was.start was.end ++ join_from 128 span.0 it rest))
+                way.end-is
+            ∙ ap
+                (λ b.
+                  was.nets
+                  ++ cond b (join_from 128 was.start (later was.end span.1) rest)
+                      (between 128 was.start was.end ++ join_from 128 span.0 span.1 rest))
+                (sym no)
+      ] in
+    (omega only at, omega only (at, more),
+      ap (λ n. now.nets ++ join_from 128 now.start now.end (drop n spans)) at ∙ step ∙ whole)
+
+-- ---- All of it
+
+pub aggregate-impl-Ipv6Net-aggregate-loop-net-preserved {𝓁} :
+    aggregate-impl-Ipv6Net-aggregate-loop-net-preserved-goal {𝓁}
+aggregate-impl-Ipv6Net-aggregate-loop-net-preserved known =
+    let net = known.in-Some.field-0.now in
+    let rest = spans_of 128 known.borrow-next.new in
+    let step : known.loop-net.net-iterator ≡ net ∷ known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    let one : (known.to_bits.result, known.to_bits-2.result) ≡ span_of 128 net =
+      grind only (known.to_bits.ensures.value, known.network.ensures.value,
+        known.to_bits-2.ensures.value, known.broadcast.ensures.value) in
+    ap (λ it. it ++ rest) known.push.ensures.value
+    ∙ append_assoc known.loop-net.spans [ (known.to_bits.result, known.to_bits-2.result) ] rest
+    ∙ ap (λ it. known.loop-net.spans ++ it ∷ rest) one
+    ∙ ap (λ it. known.loop-net.spans ++ spans_of 128 it) (sym step)
+    ∙ known.loop-net.invariant
+
+pub aggregate-impl-Ipv6Net-aggregate-returns {𝓁} : aggregate-impl-Ipv6Net-aggregate-returns-goal {𝓁}
+aggregate-impl-Ipv6Net-aggregate-returns known =
+    let nets = known.args.networks.now in
+    let spans = known.deref.result.now in
+    let none_left : known.loop-net.net-iterator ≡ [] =
+      grind only (known.next.ensures.value, known.in-None.is) in
+    let whole : known.loop-net.spans ≡ spans_of 128 nets =
+      sym (append-nil known.loop-net.spans)
+      ∙ ap (λ it. known.loop-net.spans ++ spans_of 128 it) (sym none_left)
+      ∙ known.loop-net.invariant in
+    let before : known.deref_mut.result.old ≡ spans_of 128 nets =
+      grind only (known.deref_mut.ensures.before, whole) in
+    let after : known.deref_mut.result.new ≡ spans =
+      grind only (known.deref_mut.ensures.after, known.deref.ensures.value) in
+    let moves : Permᴰ (spans_of 128 nets) spans =
+      subst (λ it. Permᴰ it spans) before
+        (subst (Permᴰ known.deref_mut.result.old) after known.sort_unstable.ensures.moves) in
+    let order : Ordered 0 spans =
+      sorted_spans _ (λ x y at_most. grind only at_most) 128 nets spans moves
+        (subst (IsSorted _) after known.sort_unstable.ensures.sorts) in
+    rw known.ipv6_join.ensures.value (aggregate_is 128 nets spans order (same_moved moves))

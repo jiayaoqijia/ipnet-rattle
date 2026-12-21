@@ -1,0 +1,165 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The IPv4 addresses from one to another.
+
+use std::iter::FusedIterator;
+use std::marker::Model;
+use std::net::Ipv4Addr;
+
+/// The addresses from `start` to `end`, with both. There is none if `end` is before `start`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Ipv4AddrRange {
+    start: Ipv4Addr,
+    end: Ipv4Addr,
+}
+
+impl Model for Ipv4AddrRange {
+    ghost Value = { specs.Span };
+    ghost Ipv4AddrRange = { λ start end. record { start = start; end = end } };
+}
+
+impl Ipv4AddrRange {
+    #[inline]
+    pub fn new(start: Ipv4Addr, end: Ipv4Addr) -> Ipv4AddrRange
+        ensures { result ≡ record { start = start; end = end } }
+    {
+        Ipv4AddrRange { start, end }
+    }
+
+    /// The least address, without going through the others.
+    pub fn min(self) -> Option<Ipv4Addr>
+        ensures { result ≡ specs.first (specs.addresses self) }
+    {
+        if self.start.to_bits() <= self.end.to_bits() { Some(self.start) } else { None }
+    }
+
+    /// The greatest address, without going through the others.
+    pub fn max(self) -> Option<Ipv4Addr>
+        ensures { result ≡ specs.final (specs.addresses self) }
+    {
+        if self.start.to_bits() <= self.end.to_bits() { Some(self.end) } else { None }
+    }
+
+    /// The place of the last address that is left, counted from 0.
+    #[inline]
+    fn last_place(&self) -> Option<u32>
+        ensures {
+            elim result [ Some place ↦ self.now.start + place ≡ self.now.end | None ↦ self.now.end < self.now.start ]
+        }
+        ensures small { self.now.end < 2 ^ 32 }
+    {
+        let (start, end) = (self.start.to_bits(), self.end.to_bits());
+        if start <= end { Some(end - start) } else { None }
+    }
+
+    /// Leaves no address.
+    #[inline]
+    fn finish(&mut self)
+        ensures { self.new ≡ record { start = 1; end = 0 } }
+    {
+        self.start = Ipv4Addr::from_bits(1);
+        self.end = Ipv4Addr::from_bits(0);
+    }
+}
+
+impl Iterator for Ipv4AddrRange {
+    type Item = Ipv4Addr;
+
+    ghost next_gives = { specs.iter.Lifted (specs.TakesFirst specs.addresses) };
+    ghost remaining = { specs.ends_first specs.addresses };
+
+    #[inline]
+    fn next(&mut self) -> Option<Ipv4Addr> {
+        let first = self.start;
+        let (start, end) = (first.to_bits(), self.end.to_bits());
+        if start < end {
+            self.start = Ipv4Addr::from_bits(start + 1);
+            return Some(first);
+        }
+        if start == end {
+            self.finish();
+            return Some(first);
+        }
+        None
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Ipv4Addr> {
+        let Some(place) = self.last_place() else {
+            self.finish();
+            return None;
+        };
+        if n > place as usize {
+            self.finish();
+            return None;
+        }
+        if n == place as usize {
+            let last = self.end;
+            self.finish();
+            return Some(last);
+        }
+        let found = self.start.to_bits() + n as u32;
+        self.start = Ipv4Addr::from_bits(found + 1);
+        Some(Ipv4Addr::from_bits(found))
+    }
+
+    fn count(self) -> usize {
+        match self.last_place() {
+            Some(place) => place as usize + 1,
+            None => 0,
+        }
+    }
+
+    fn last(self) -> Option<Ipv4Addr> {
+        self.max()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self.last_place() {
+            Some(place) => (place as usize + 1, Some(place as usize + 1)),
+            None => (0, Some(0)),
+        }
+    }
+}
+
+impl DoubleEndedIterator for Ipv4AddrRange {
+    ghost next_back_gives = { specs.iter.Lifted (specs.TakesLast specs.addresses) };
+    ghost remaining_back = { specs.ends_last specs.addresses };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<Ipv4Addr> {
+        let last = self.end;
+        let (start, end) = (self.start.to_bits(), last.to_bits());
+        if start < end {
+            self.end = Ipv4Addr::from_bits(end - 1);
+            return Some(last);
+        }
+        if start == end {
+            self.finish();
+            return Some(last);
+        }
+        None
+    }
+
+    fn nth_back(&mut self, n: usize) -> Option<Ipv4Addr> {
+        let Some(place) = self.last_place() else {
+            self.finish();
+            return None;
+        };
+        if n > place as usize {
+            self.finish();
+            return None;
+        }
+        if n == place as usize {
+            let first = self.start;
+            self.finish();
+            return Some(first);
+        }
+        let found = self.end.to_bits() - n as u32;
+        self.end = Ipv4Addr::from_bits(found - 1);
+        Some(Ipv4Addr::from_bits(found))
+    }
+}
+
+impl FusedIterator for Ipv4AddrRange {}

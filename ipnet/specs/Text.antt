@@ -1,0 +1,58 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A network as text, in bytes: the address, a slash, and the prefix length in decimal digits. `IsIpv4`, `IsIpv6`,
+-- `ipv4_text` and `ipv6_text` are those of Rattle's standard library.
+
+from Prim.Native.Nat use zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.ipnet.specs.Nets use Net
+from Rattle.std.specs.System.Net use IsIpv4, IsIpv6, ipv4_text, ipv6_text
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub slash : ℕ
+slash = 47
+
+-- ---- Writing. No zero is in front of the length.
+
+abbrev pub net_v4_text : Net → List ℕ
+net_v4_text net = ipv4_text net.addr ++ slash ∷ of_natural net.prefix_len
+
+abbrev pub net_v6_text : Net → List ℕ
+net_v6_text net = ipv6_text net.addr ++ slash ∷ of_natural net.prefix_len
+
+abbrev pub net_text : Net ⊎ Net → List ℕ
+net_text (inl net) = net_v4_text net
+net_text (inr net) = net_v6_text net
+
+-- ---- Reading
+
+-- Digits, after others that make the number `earlier`.
+abbrev pub ReadsAfter : (earlier : ℕ) (digits : List ℕ) (n : ℕ) → Type 0
+ReadsAfter earlier [] n = n ≡ earlier
+ReadsAfter earlier (byte ∷ rest) n =
+    48 ≤ byte × byte ≤ 57 × ReadsAfter (earlier * 10 + (byte - 48)) rest n
+
+-- One digit up to `places` of them, for a number that is at most `most`. A zero may be in front: `08` is 8.
+abbrev pub IsLength : (places most : ℕ) (digits : List ℕ) (n : ℕ) → Type 0
+IsLength places most digits n =
+    digits ≢ [] × length digits ≤ places × ReadsAfter 0 digits n × n ≤ most
+
+abbrev pub IsNetV4 : (text : List ℕ) → Net → Type 0
+IsNetV4 text net =
+    (host digits : List ℕ) × (text ≡ host ++ slash ∷ digits)
+    × IsIpv4 host net.addr
+    × IsLength 2 32 digits net.prefix_len
+
+abbrev pub IsNetV6 : (text : List ℕ) → Net → Type 0
+IsNetV6 text net =
+    (host digits : List ℕ) × (text ≡ host ++ slash ∷ digits)
+    × IsIpv6 host net.addr
+    × IsLength 3 128 digits net.prefix_len
+
+abbrev pub IsNet : (text : List ℕ) → Net ⊎ Net → Type 0
+IsNet text (inl net) = IsNetV4 text net
+IsNet text (inr net) = IsNetV6 text net

@@ -1,0 +1,162 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of reading a network of either version. The address says which one it is.
+
+from RattleGenerated.Prelude use ThisTarget
+mod TextEither ⦃this_target : ThisTarget⦄ where
+from Rattle.ipnet.crate.needs use
+    text-impl-FromStr-for-IpNet-from_str-returns-else-rsplit_once-goal,
+    text-impl-FromStr-for-IpNet-from_str-returns-goal,
+    text-impl-FromStr-for-IpNet-from_str-with_len-in-Some-requires-goal,
+    text-impl-FromStr-for-IpNet-from_str-with_len-requires-goal
+from Rattle.ipnet.crate.proofs.Reading use last_of, none_of, not_spelled, spelled
+from Rattle.ipnet.specs.Nets use Net
+from Rattle.ipnet.specs.Text use IsLength
+from Rattle.std.specs.System.Net use IsIpv4, IsIpv6
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ℕ
+from std.List use List
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+sized : (places most : ℕ) (found : Option ℕ) (bytes digits : List ℕ)
+    → bytes ≡ digits
+    → ((n : ℕ) → found ≡ Some n ↔ IsLength places most bytes n)
+    → (n : ℕ) → found ≡ Some n ↔ IsLength places most digits n
+sized places most found bytes digits same is n =
+    subst (λ it. found ≡ Some n ↔ IsLength places most it n) same (is n)
+
+pub text-impl-FromStr-for-IpNet-from_str-returns-else-rsplit_once {𝓁} :
+    text-impl-FromStr-for-IpNet-from_str-returns-else-rsplit_once-goal {𝓁}
+text-impl-FromStr-for-IpNet-from_str-returns-else-rsplit_once known (inl net) =
+    (λ never. absurd (grind only never),
+      λ it. absurd (
+        not_spelled IsIpv4 2 32 known.args.text.now net
+          (none_of (λ it. it.now) known.rsplit_once-host.result known.in-None.is
+            known.rsplit_once-host.ensures.value)
+          it))
+text-impl-FromStr-for-IpNet-from_str-returns-else-rsplit_once known (inr net) =
+    (λ never. absurd (grind only never),
+      λ it. absurd (
+        not_spelled IsIpv6 3 128 known.args.text.now net
+          (none_of (λ it. it.now) known.rsplit_once-host.result known.in-None.is
+            known.rsplit_once-host.ensures.value)
+          it))
+
+pub text-impl-FromStr-for-IpNet-from_str-with_len-requires {𝓁} :
+    text-impl-FromStr-for-IpNet-from_str-with_len-requires-goal {𝓁}
+text-impl-FromStr-for-IpNet-from_str-with_len-requires known =
+    ((known.length.ensures.value known.in-Some-length.field-0).0 known.in-Some-length.is).3
+
+pub text-impl-FromStr-for-IpNet-from_str-with_len-in-Some-requires {𝓁} :
+    text-impl-FromStr-for-IpNet-from_str-with_len-in-Some-requires-goal {𝓁}
+text-impl-FromStr-for-IpNet-from_str-with_len-in-Some-requires known =
+    ((known.length-in-V6.ensures.value known.in-Some-length-2.field-0).0
+      known.in-Some-length-2.is).3
+
+pub text-impl-FromStr-for-IpNet-from_str-returns {𝓁} :
+    text-impl-FromStr-for-IpNet-from_str-returns-goal {𝓁}
+text-impl-FromStr-for-IpNet-from_str-returns known (inl net) =
+    let parts = known.in-Some.field-0 in
+    let last =
+      last_of (λ it. it.now) known.rsplit_once-host.result parts known.in-Some.is
+        known.rsplit_once-host.ensures.value in
+    let says = spelled IsIpv4 2 32 known.args.text.now parts.0.now last.0 parts.1.now last.1 net in
+    let hosts = known.from_str.ensures.value (inl net.addr) in
+    elim known.match-from_str.branch [
+      | inr way ↦ (λ is. absurd (grind only (is, way.value-is)),
+          λ it. absurd (grind only (hosts.1 (says.0 it).0, way.in-Err.is)))
+      | inl way ↦
+          let host = way.in-Ok.is in
+          elim way.match-from_str-in-Ok.branch [
+            | inl it ↦
+                let size =
+                  sized 2 32 it.length.result it.as_bytes.result.now parts.1.now
+                    it.as_bytes.ensures.same it.length.ensures.value net.prefix_len in
+                elim it.match-length.branch [
+                  | inl one ↦
+                      (λ is.
+                          let same : net ≡ record {
+                            addr = it.in-V4.field-0;
+                            prefix_len = one.in-Some-length.field-0;
+                          } =
+                            grind only (is, way.value-is, it.value-is, one.value-is,
+                              one.with_len.ensures.value) in
+                          says.1
+                            (hosts.0 (
+                                host
+                                ∙ ap (λ a. Ok a)
+                                    (it.in-V4.is ∙ ap (λ (n : Net). inl n.addr) (sym same))),
+                              size.0 (
+                                one.in-Some-length.is
+                                ∙ ap (λ (n : Net). Some n.prefix_len) (sym same))),
+                        λ spells.
+                          let (hosted, counted) = says.0 spells in
+                          grind only (hosts.1 hosted, size.1 counted, host, it.in-V4.is,
+                            one.in-Some-length.is, way.value-is, it.value-is, one.value-is,
+                            one.with_len.ensures.value))
+                  | inr one ↦
+                      (λ is. absurd (grind only (is, way.value-is, it.value-is, one.value-is)),
+                        λ spells.
+                          absurd (grind only (size.1 (says.0 spells).1, one.in-None-length.is)))
+                ]
+            | inr it ↦
+                (λ is. elim it.match-length-in-V6.branch [
+                  | inl one ↦ absurd (grind only (is, way.value-is, it.value-is, one.value-is))
+                  | inr one ↦ absurd (grind only (is, way.value-is, it.value-is, one.value-is))
+                ],
+                  λ spells. absurd (grind only (hosts.1 (says.0 spells).0, host, it.in-V6.is)))
+          ]
+    ]
+text-impl-FromStr-for-IpNet-from_str-returns known (inr net) =
+    let parts = known.in-Some.field-0 in
+    let last =
+      last_of (λ it. it.now) known.rsplit_once-host.result parts known.in-Some.is
+        known.rsplit_once-host.ensures.value in
+    let says = spelled IsIpv6 3 128 known.args.text.now parts.0.now last.0 parts.1.now last.1 net in
+    let hosts = known.from_str.ensures.value (inr net.addr) in
+    elim known.match-from_str.branch [
+      | inr way ↦ (λ is. absurd (grind only (is, way.value-is)),
+          λ it. absurd (grind only (hosts.1 (says.0 it).0, way.in-Err.is)))
+      | inl way ↦
+          let host = way.in-Ok.is in
+          elim way.match-from_str-in-Ok.branch [
+            | inl it ↦
+                (λ is. elim it.match-length.branch [
+                  | inl one ↦ absurd (grind only (is, way.value-is, it.value-is, one.value-is))
+                  | inr one ↦ absurd (grind only (is, way.value-is, it.value-is, one.value-is))
+                ],
+                  λ spells. absurd (grind only (hosts.1 (says.0 spells).0, host, it.in-V4.is)))
+            | inr it ↦
+                let size =
+                  sized 3 128 it.length-in-V6.result it.as_bytes-in-V6.result.now parts.1.now
+                    it.as_bytes-in-V6.ensures.same it.length-in-V6.ensures.value net.prefix_len in
+                elim it.match-length-in-V6.branch [
+                  | inl one ↦
+                      (λ is.
+                          let same : net ≡ record {
+                            addr = it.in-V6.field-0;
+                            prefix_len = one.in-Some-length-2.field-0;
+                          } =
+                            grind only (is, way.value-is, it.value-is, one.value-is,
+                              one.with_len-in-Some.ensures.value) in
+                          says.1
+                            (hosts.0 (
+                                host
+                                ∙ ap (λ a. Ok a)
+                                    (it.in-V6.is ∙ ap (λ (n : Net). inr n.addr) (sym same))),
+                              size.0 (
+                                one.in-Some-length-2.is
+                                ∙ ap (λ (n : Net). Some n.prefix_len) (sym same))),
+                        λ spells.
+                          let (hosted, counted) = says.0 spells in
+                          grind only (hosts.1 hosted, size.1 counted, host, it.in-V6.is,
+                            one.in-Some-length-2.is, way.value-is, it.value-is, one.value-is,
+                            one.with_len-in-Some.ensures.value))
+                  | inr one ↦
+                      (λ is. absurd (grind only (is, way.value-is, it.value-is, one.value-is)),
+                        λ spells.
+                          absurd (grind only (size.1 (says.0 spells).1, one.in-None-length-2.is)))
+                ]
+          ]
+    ]

@@ -1,0 +1,288 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Networks of either version.
+
+use crate::error::PrefixLenError;
+use crate::range::IpAddrRange;
+use crate::subnets::IpSubnets;
+use crate::v4::Ipv4Net;
+use crate::v6::Ipv6Net;
+use std::marker::Model;
+use std::net::IpAddr;
+
+/// What a network can be asked for: whether an address or another network is in it.
+pub trait Contains<T> {
+    ghost contains_gives: { Self → T → Bool → Type 0 };
+
+    fn contains(&self, other: T) -> bool
+        ensures { contains_gives self.now other result };
+}
+
+/// An IPv4 or an IPv6 network. A contract sees the first on the left and the second on the right.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum IpNet {
+    V4(Ipv4Net),
+    V6(Ipv6Net),
+}
+
+impl Model for IpNet {
+    ghost Value = { specs.Net ⊎ specs.Net };
+    ghost V4 = { λ net. inl net };
+    ghost V6 = { λ net. inr net };
+}
+
+impl IpNet {
+    /// A network, unless the prefix length is more than 32 or 128.
+    pub fn new(ip: IpAddr, prefix_len: u8) -> Result<IpNet, PrefixLenError>
+        ensures { specs.CheckedEither ip prefix_len result }
+    {
+        match ip {
+            IpAddr::V4(ip) => match Ipv4Net::new(ip, prefix_len) {
+                Ok(net) => Ok(IpNet::V4(net)),
+                Err(error) => Err(error),
+            },
+            IpAddr::V6(ip) => match Ipv6Net::new(ip, prefix_len) {
+                Ok(net) => Ok(IpNet::V6(net)),
+                Err(error) => Err(error),
+            },
+        }
+    }
+
+    /// The same, but it panics if the prefix length is more than 32 or 128.
+    pub const fn new_assert(ip: IpAddr, prefix_len: u8) -> IpNet
+        ensures { result ≡ specs.with_len ip prefix_len }
+        panics_only_if { specs.width ip < prefix_len }
+    {
+        match ip {
+            IpAddr::V4(ip) => IpNet::V4(Ipv4Net::new_assert(ip, prefix_len)),
+            IpAddr::V6(ip) => IpNet::V6(Ipv6Net::new_assert(ip, prefix_len)),
+        }
+    }
+
+    /// A network with the prefix length of a mask. The mask may be of the other version, as in the Rust crate, as
+    /// long as its prefix length is valid for the address.
+    pub fn with_netmask(ip: IpAddr, netmask: IpAddr) -> Result<IpNet, PrefixLenError>
+        ensures {
+            elim result [
+              | Ok net ↦ (n : ℕ) × specs.IsEitherMaskOf netmask n × (n ≤ specs.width ip) × (net ≡ specs.with_len ip n)
+              | Err _ ↦ (n : ℕ) → specs.IsEitherMaskOf netmask n → specs.width ip < n
+            ]
+        }
+    {
+        match crate::mask::ip_mask_to_prefix(netmask) {
+            Ok(prefix_len) => IpNet::new(ip, prefix_len),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The network with the first of its addresses, so with no bit set after the prefix.
+    pub fn trunc(&self) -> IpNet
+        ensures { result ≡ specs.either specs.trunc self.now }
+    {
+        match self {
+            IpNet::V4(net) => IpNet::V4(net.trunc()),
+            IpNet::V6(net) => IpNet::V6(net.trunc()),
+        }
+    }
+
+    /// The address, as it was given.
+    pub fn addr(&self) -> IpAddr
+        ensures { result ≡ specs.either (λ _ net. net.addr) self.now }
+    {
+        match self {
+            IpNet::V4(net) => IpAddr::V4(net.addr()),
+            IpNet::V6(net) => IpAddr::V6(net.addr()),
+        }
+    }
+
+    pub fn prefix_len(&self) -> u8
+        ensures { (result ≡ specs.prefix_len self.now) × result ≤ specs.width self.now }
+    {
+        match self {
+            IpNet::V4(net) => net.prefix_len(),
+            IpNet::V6(net) => net.prefix_len(),
+        }
+    }
+
+    /// The longest prefix length that there is, which is 32 or 128.
+    pub fn max_prefix_len(&self) -> u8
+        ensures { result ≡ specs.width self.now }
+    {
+        match self {
+            IpNet::V4(net) => net.max_prefix_len(),
+            IpNet::V6(net) => net.max_prefix_len(),
+        }
+    }
+
+    /// Ones for the prefix, and then zeros.
+    pub fn netmask(&self) -> IpAddr
+        ensures { result ≡ specs.either specs.netmask self.now }
+    {
+        match self {
+            IpNet::V4(net) => IpAddr::V4(net.netmask()),
+            IpNet::V6(net) => IpAddr::V6(net.netmask()),
+        }
+    }
+
+    /// Zeros for the prefix, and then ones.
+    pub fn hostmask(&self) -> IpAddr
+        ensures { result ≡ specs.either specs.hostmask self.now }
+    {
+        match self {
+            IpNet::V4(net) => IpAddr::V4(net.hostmask()),
+            IpNet::V6(net) => IpAddr::V6(net.hostmask()),
+        }
+    }
+
+    /// The first address.
+    pub fn network(&self) -> IpAddr
+        ensures { result ≡ specs.either specs.network self.now }
+    {
+        match self {
+            IpNet::V4(net) => IpAddr::V4(net.network()),
+            IpNet::V6(net) => IpAddr::V6(net.network()),
+        }
+    }
+
+    /// The last address.
+    pub fn broadcast(&self) -> IpAddr
+        ensures { result ≡ specs.either specs.broadcast self.now }
+    {
+        match self {
+            IpNet::V4(net) => IpAddr::V4(net.broadcast()),
+            IpNet::V6(net) => IpAddr::V6(net.broadcast()),
+        }
+    }
+
+    /// The network that is twice as large and has this one in it, or `None` for the prefix length 0.
+    pub fn supernet(&self) -> Option<IpNet>
+        ensures { result ≡ specs.supernet_either self.now }
+    {
+        match self {
+            IpNet::V4(net) => match net.supernet() {
+                Some(net) => Some(IpNet::V4(net)),
+                None => None,
+            },
+            IpNet::V6(net) => match net.supernet() {
+                Some(net) => Some(IpNet::V6(net)),
+                None => None,
+            },
+        }
+    }
+
+    /// Whether both networks have the same version, the same length and the same supernet.
+    pub fn is_sibling(&self, other: &IpNet) -> bool
+        ensures { result ≡ true ↔ specs.AreSiblingsEither self.now other.now }
+    {
+        match (self, other) {
+            (IpNet::V4(a), IpNet::V4(b)) => a.is_sibling(b),
+            (IpNet::V6(a), IpNet::V6(b)) => a.is_sibling(b),
+            _ => false,
+        }
+    }
+
+    /// The addresses for hosts. In IPv4 without the first and the last one if the prefix length is less than 31.
+    pub fn hosts(&self) -> IpAddrRange
+        ensures { specs.addresses_either result ≡ specs.hosts self.now }
+    {
+        match self {
+            IpNet::V4(net) => IpAddrRange::V4(net.hosts()),
+            IpNet::V6(net) => IpAddrRange::V6(net.hosts()),
+        }
+    }
+
+    /// The networks of the length `new_prefix_len` in this one. That is an error if it is less than the length of
+    /// this one, or more than 32 or 128.
+    pub fn subnets(&self, new_prefix_len: u8) -> Result<IpSubnets, PrefixLenError>
+        ensures {
+            elim result [
+              | Ok made ↦ (specs.prefix_len self.now ≤ new_prefix_len) × (new_prefix_len ≤ specs.width self.now)
+                  × (specs.cover_either made ≡ specs.subnets_either self.now new_prefix_len)
+              | Err _ ↦ (new_prefix_len < specs.prefix_len self.now) ⊎ (specs.width self.now < new_prefix_len)
+            ]
+        }
+    {
+        match self {
+            IpNet::V4(net) => match net.subnets(new_prefix_len) {
+                Ok(subnets) => Ok(IpSubnets::V4(subnets)),
+                Err(error) => Err(error),
+            },
+            IpNet::V6(net) => match net.subnets(new_prefix_len) {
+                Ok(subnets) => Ok(IpSubnets::V6(subnets)),
+                Err(error) => Err(error),
+            },
+        }
+    }
+
+    /// Whether a network or an address is in this network. One of the other version never is.
+    #[inline]
+    pub fn contains<T>(&self, other: T) -> bool
+    where
+        Self: Contains<T>,
+        ensures { IpNet-Contains.contains_gives self.now other result }
+    {
+        Contains::contains(self, other)
+    }
+}
+
+impl<'a> Contains<&'a IpNet> for IpNet {
+    ghost contains_gives = { λ net other result. result ≡ true ↔ specs.IncludesEither net other.now };
+
+    fn contains(&self, other: &'a IpNet) -> bool {
+        match (self, other) {
+            (IpNet::V4(a), IpNet::V4(b)) => Contains::contains(a, b),
+            (IpNet::V6(a), IpNet::V6(b)) => Contains::contains(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl<'a> Contains<&'a IpAddr> for IpNet {
+    ghost contains_gives = { λ net ip result. result ≡ true ↔ specs.HasEither net ip.now };
+
+    fn contains(&self, other: &'a IpAddr) -> bool {
+        match (self, other) {
+            (IpNet::V4(net), IpAddr::V4(ip)) => Contains::contains(net, ip),
+            (IpNet::V6(net), IpAddr::V6(ip)) => Contains::contains(net, ip),
+            _ => false,
+        }
+    }
+}
+
+/// Everything in IPv4, which is `0.0.0.0/0`.
+impl Default for IpNet {
+    ghost is_default = { λ net. net ≡ inl (record { addr = 0; prefix_len = 0 }) };
+
+    fn default() -> IpNet {
+        IpNet::V4(Ipv4Net::default())
+    }
+}
+
+impl From<Ipv4Net> for IpNet {
+    ghost from_gives = { λ net result. result ≡ inl net };
+
+    fn from(net: Ipv4Net) -> IpNet {
+        IpNet::V4(net)
+    }
+}
+
+impl From<Ipv6Net> for IpNet {
+    ghost from_gives = { λ net result. result ≡ inr net };
+
+    fn from(net: Ipv6Net) -> IpNet {
+        IpNet::V6(net)
+    }
+}
+
+/// The network with just this address.
+impl From<IpAddr> for IpNet {
+    ghost from_gives = { λ ip result. result ≡ specs.with_len ip (specs.width ip) };
+
+    fn from(addr: IpAddr) -> IpNet {
+        match addr {
+            IpAddr::V4(addr) => IpNet::V4(Ipv4Net::from(addr)),
+            IpAddr::V6(addr) => IpNet::V6(Ipv6Net::from(addr)),
+        }
+    }
+}

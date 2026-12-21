@@ -1,0 +1,114 @@
+-- Copyright 2026 The ipnet-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of writing and reading an IPv4 network.
+
+from RattleGenerated.Prelude use ThisTarget
+mod TextV4 ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.ipnet.crate.needs use
+    text-impl-Display-for-Ipv4Net-fmt-returns-goal,
+    text-impl-FromStr-for-Ipv4Net-from_str-returns-else-length-goal,
+    text-impl-FromStr-for-Ipv4Net-from_str-returns-else-rsplit_once-goal,
+    text-impl-FromStr-for-Ipv4Net-from_str-returns-goal,
+    text-impl-FromStr-for-Ipv4Net-from_str-with_len-requires-goal
+from Rattle.ipnet.crate.proofs.Reading use last_of, none_of, not_spelled, spelled, written
+from Rattle.ipnet.specs.Nets use Net
+from Rattle.ipnet.specs.Text use IsLength, slash
+from Rattle.std.specs.Lemmas.Fmt use weakened
+from Rattle.std.specs.System.Net use IsIpv4, ipv4_text
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub text-impl-Display-for-Ipv4Net-fmt-returns {𝓁} :
+    text-impl-Display-for-Ipv4Net-fmt-returns-goal {𝓁}
+text-impl-Display-for-Ipv4Net-fmt-returns known =
+    weakened (known.write!write_fmt.ensures.shows refl)
+      λ bytes (x, y, (a, b, a_is, (c, d, c_is, d_is, b_is), x_is), (e, f, e_is, f_is, y_is), all).
+        let (before, number, _, last) = known.write!display-2.ensures.value in
+        let (start, address, _, middle) = known.write!display.ensures.value in
+        let a_none : a ≡ [] =
+          a_is
+          ∙ ap (λ it. it.before.text.now) before
+          ∙ ap (λ it. it.text.now) start
+          ∙ known.write!new.ensures.value in
+        let c_text : c ≡ ipv4_text known.args.self.now.addr =
+          c_is
+          ∙ ap ipv4_text
+              (ap (λ it. it.value.now) before ∙ address ∙ known.write!addr.ensures.value) in
+        let d_slash : d ≡ [ slash ] = d_is ∙ ap (λ it. it.after.now) before ∙ middle in
+        let e_text : e ≡ of_natural known.args.self.now.prefix_len =
+          e_is ∙ ap of_natural (number ∙ known.write!prefix_len.ensures.value.0) in
+        let f_none : f ≡ [] = f_is ∙ last in
+        written (ipv4_text known.args.self.now.addr) (of_natural known.args.self.now.prefix_len)
+          a_none c_text d_slash b_is x_is e_text f_none y_is all
+
+pub text-impl-FromStr-for-Ipv4Net-from_str-returns-else-rsplit_once {𝓁} :
+    text-impl-FromStr-for-Ipv4Net-from_str-returns-else-rsplit_once-goal {𝓁}
+text-impl-FromStr-for-Ipv4Net-from_str-returns-else-rsplit_once known net =
+    (λ never. absurd (grind only never),
+      λ it. absurd (
+        not_spelled IsIpv4 2 32 known.args.text.now net
+          (none_of (λ it. it.now) known.rsplit_once-host.result known.in-None.is
+            known.rsplit_once-host.ensures.value)
+          it))
+
+pub text-impl-FromStr-for-Ipv4Net-from_str-returns-else-length {𝓁} :
+    text-impl-FromStr-for-Ipv4Net-from_str-returns-else-length-goal {𝓁}
+text-impl-FromStr-for-Ipv4Net-from_str-returns-else-length known net =
+    let parts = known.in-Some.field-0 in
+    let last =
+      last_of (λ it. it.now) known.rsplit_once-host.result parts known.in-Some.is
+        known.rsplit_once-host.ensures.value in
+    (λ never. absurd (grind only never),
+      λ it.
+        let (_, sized) =
+          (spelled IsIpv4 2 32 known.args.text.now parts.0.now last.0 parts.1.now last.1 net).0
+            it in
+        let found =
+          (known.length-prefix_len.ensures.value net.prefix_len).1 (
+            subst (λ it. IsLength 2 32 it net.prefix_len) (sym known.as_bytes.ensures.same)
+              sized) in
+        absurd (grind only (found, known.in-None-length.is)))
+
+pub text-impl-FromStr-for-Ipv4Net-from_str-with_len-requires {𝓁} :
+    text-impl-FromStr-for-Ipv4Net-from_str-with_len-requires-goal {𝓁}
+text-impl-FromStr-for-Ipv4Net-from_str-with_len-requires known =
+    ((known.length-prefix_len.ensures.value known.in-Some-length.field-0).0
+      known.in-Some-length.is).3
+
+pub text-impl-FromStr-for-Ipv4Net-from_str-returns {𝓁} :
+    text-impl-FromStr-for-Ipv4Net-from_str-returns-goal {𝓁}
+text-impl-FromStr-for-Ipv4Net-from_str-returns known net =
+    let parts = known.in-Some.field-0 in
+    let last =
+      last_of (λ it. it.now) known.rsplit_once-host.result parts known.in-Some.is
+        known.rsplit_once-host.ensures.value in
+    let says = spelled IsIpv4 2 32 known.args.text.now parts.0.now last.0 parts.1.now last.1 net in
+    let sizes : known.length-prefix_len.result ≡ Some net.prefix_len
+        ↔ IsLength 2 32 parts.1.now net.prefix_len =
+      subst
+        (λ it.
+          known.length-prefix_len.result ≡ Some net.prefix_len ↔ IsLength 2 32 it net.prefix_len)
+        known.as_bytes.ensures.same (known.length-prefix_len.ensures.value net.prefix_len) in
+    let hosts = known.from_str.ensures.value net.addr in
+    elim known.match-from_str.branch [
+      | inl way ↦
+          (λ is.
+              let same : net ≡ record {
+                addr = way.in-Ok.field-0;
+                prefix_len = known.in-Some-length.field-0;
+              } =
+                grind only (is, way.value-is, way.with_len.ensures.value) in
+              says.1 (hosts.0 (way.in-Ok.is ∙ ap (λ (n : Net). Ok n.addr) (sym same)),
+                sizes.0 (known.in-Some-length.is ∙ ap (λ n. Some n.prefix_len) (sym same))),
+            λ it.
+              let (hosted, sized) = says.0 it in
+              grind only (hosts.1 hosted, sizes.1 sized, way.in-Ok.is, known.in-Some-length.is,
+                way.value-is, way.with_len.ensures.value))
+      | inr way ↦ (λ is. absurd (grind only (is, way.value-is)),
+          λ it. absurd (grind only (hosts.1 (says.0 it).0, way.in-Err.is)))
+    ]

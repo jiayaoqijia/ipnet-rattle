@@ -1,0 +1,80 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The largest IPv6 networks from one address to another.
+
+use crate::v6::{Ipv6Net, hostmask_of};
+use std::iter::FusedIterator;
+use std::marker::Model;
+use std::net::Ipv6Addr;
+
+/// The addresses from `start` to `end`, with both, as networks: each the largest that can begin there, with a prefix
+/// length of `min_prefix_len` or more.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Ipv6Subnets {
+    start: Ipv6Addr,
+    end: Ipv6Addr,
+    min_prefix_len: u8,
+
+    ghost valid: { min_prefix_len ≤ 128 },
+}
+
+impl Model for Ipv6Subnets {
+    ghost Value = { specs.Cut };
+    ghost Ipv6Subnets = {
+        λ start end min_prefix_len. record { start = start; end = end; min_prefix_len = min_prefix_len }
+    };
+}
+
+/// The prefix length of the largest network that begins at `start` and doesn't go past `end`.
+#[inline]
+fn next_prefix_len(start: u128, end: u128, min_prefix_len: u8) -> u8
+    requires { start ≤ end × min_prefix_len ≤ 128 }
+    ensures { result ≡ (specs.largest 128 min_prefix_len end start).prefix_len }
+{
+    // The addresses that are left have room for this length, and `start` is a multiple of the size of that one.
+    let by_room = if end - start == u128::MAX { 0 } else { (end - start + 1).leading_zeros() + 1 };
+    let by_start = 128 - start.trailing_zeros();
+    let least = if by_room < by_start { by_start } else { by_room };
+    if least < min_prefix_len as u32 { min_prefix_len } else { least as u8 }
+}
+
+impl Ipv6Subnets {
+    /// `min_prefix_len` has to be at most 128.
+    #[inline]
+    pub fn new(start: Ipv6Addr, end: Ipv6Addr, min_prefix_len: u8) -> Ipv6Subnets
+        requires { min_prefix_len ≤ 128 }
+        ensures { result ≡ record { start = start; end = end; min_prefix_len = min_prefix_len } }
+    {
+        Ipv6Subnets { start, end, min_prefix_len }
+    }
+}
+
+impl Iterator for Ipv6Subnets {
+    type Item = Ipv6Net;
+
+    ghost next_gives = { specs.iter.Lifted (specs.TakesFirst (specs.cover 128)) };
+    ghost remaining = { specs.ends_first (specs.cover 128) };
+
+    #[inline]
+    fn next(&mut self) -> Option<Ipv6Net> {
+        let first = self.start;
+        let (start, end) = (first.to_bits(), self.end.to_bits());
+        if start > end {
+            return None;
+        }
+        let prefix_len = next_prefix_len(start, end, self.min_prefix_len);
+        let last = start + hostmask_of(prefix_len);
+        if last < u128::MAX {
+            self.start = Ipv6Addr::from_bits(last + 1);
+        } else {
+            self.start = Ipv6Addr::from_bits(u128::MAX);
+        }
+        if start == end || last == u128::MAX {
+            self.end = Ipv6Addr::from_bits(0);
+        }
+        Some(Ipv6Net::with_len(first, prefix_len))
+    }
+}
+
+impl FusedIterator for Ipv6Subnets {}

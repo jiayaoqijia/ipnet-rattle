@@ -1,0 +1,80 @@
+// Copyright 2026 The ipnet-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! An allow list of networks, and a proof that it lets in exactly the addresses that it should.
+
+#![targets("x86_64-linux")]
+
+use ipnet::{IpNet, Ipv4Net};
+use std::net::{IpAddr, Ipv4Addr};
+use std::str::FromStr;
+
+ghost { from Rattle.ipnet.specs use HasEither, Net };
+ghost { from native.List use get_elem? as item_at };
+
+/// Whether one of the networks has the address.
+#[total]
+pub fn is_allowed(allowed: &[IpNet], ip: &IpAddr) -> bool
+    ensures no_other {
+        result ≡ true → (i : ℕ) × (net : Net ⊎ Net) × item_at allowed.now i ≡ Some net × HasEither net ip.now
+    }
+    ensures all {
+        (i : ℕ) (net : Net ⊎ Net) → item_at allowed.now i ≡ Some net → HasEither net ip.now → result ≡ true
+    }
+{
+    let mut i = 0;
+    while i < allowed.len() {
+        if allowed[i].contains(ip) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The networks in the text. The first one that isn't valid is the error.
+fn read<'a>(texts: &[&'a str]) -> Result<Vec<IpNet>, &'a str> {
+    let mut nets = Vec::new();
+    for &text in texts {
+        match IpNet::from_str(text) {
+            Ok(net) => nets.push(net),
+            Err(_) => return Err(text),
+        }
+    }
+    Ok(nets)
+}
+
+#[unconfined]
+fn main() {
+    let net = Ipv4Net::from_str("10.1.2.3/8").unwrap();
+    assert!(net.network() == Ipv4Addr::new(10, 0, 0, 0));
+    assert!(net.broadcast() == Ipv4Addr::new(10, 255, 255, 255));
+    assert!(net.netmask() == Ipv4Addr::new(255, 0, 0, 0));
+    assert!(net.contains(&Ipv4Addr::new(10, 200, 0, 1)));
+    assert!(!net.contains(&Ipv4Addr::new(11, 0, 0, 0)));
+    println!("{} is {}", net, net.trunc());
+
+    let small = Ipv4Net::from_str("192.168.0.0/29").unwrap();
+    for ip in small.hosts() {
+        print!("{} ", ip);
+    }
+    println!();
+    for net in small.subnets(31).unwrap() {
+        print!("{} ", net);
+    }
+    println!();
+
+    let allowed = match read(&["10.0.0.0/9", "10.128.0.0/9", "192.168.0.0/16", "192.168.7.0/24", "fd00::/8"]) {
+        Ok(nets) => IpNet::aggregate(&nets),
+        Err(text) => {
+            println!("not a network: {}", text);
+            std::process::exit(1);
+        }
+    };
+    println!("{:?}", allowed);
+    for text in ["10.255.255.255", "11.0.0.0", "192.169.0.0", "fd12::1", "::ffff:10.0.0.1"] {
+        let ip = IpAddr::from_str(text).unwrap();
+        println!("{} {}", ip, if is_allowed(&allowed, &ip) { "may enter" } else { "may not enter" });
+    }
+    assert!(read(&["10.0.0.0/8", "10.0.0.0/33"]) == Err("10.0.0.0/33"));
+}
